@@ -1,17 +1,15 @@
-# Apresentação do Projeto e Explicação Completa do Código
+# Apresentação técnica e explicação do código
 
-**Bancada Motor–Gerador com Arduino Uno (ATmega328P) e Estação Web de Identificação nos Domínios $s$ e $z$**
+**Bancada motor–gerador com Arduino Uno (ATmega328P) e identificação nos domínios $s$ e $z$**
 
-Este documento descreve a arquitetura elétrica, o funcionamento linha a linha do firmware embarcado e dos módulos web, a formulação matemática da identificação contínua e discreta (1ª, 2ª e 3ª ordem) e as estratégias de filtragem digital adotadas para controlar o motor mesmo sob ruído severo de transmissão mecânica.
+A bancada controla a velocidade de um conjunto motor–gerador acionado por inversor de frequência (`0–10 V`). Um Arduino Uno fecha a malha de velocidade a cada `20 ms` (`50 Hz`), enquanto o painel web no computador registra os ensaios, gerencia os modelos salvos em JSON e estima funções de transferência discretas $G(z)$ de 1ª, 2ª e 3ª ordem.
 
 ---
 
-## 1. Visão Geral da Arquitetura
+## 1. Como o sistema está dividido
 
-O sistema divide o trabalho em duas camadas independentes:
-
-1. **Controlador de tempo real no Arduino Uno (`16 MHz`, `2 KB` de RAM):** executa a geração de PWM em hardware a `2 kHz`, a contagem de pulsos do encoder por interrupção externa, a supervisão de segurança, o ensaio automático de identificação (`D`), a persistência do modelo em EEPROM com `CRC-16` e o controle PI digital com período fixo de `20 ms` (`50 Hz`).
-2. **Estação de operação e análise no navegador (`web/`, HTML/CSS/JS puro + Web Serial):** oferece controle direto da RPM na faixa certificada, biblioteca local e exportação JSON de modelos, gráficos em tempo real e um motor numérico em ponto flutuante de 64 bits (`identificacao_z.js`) capaz de estimar funções de transferência discretas $G(z)$ de **1, 2 ou 3 polos** a partir da sessão ativa ou de planilhas CSV com mais de **20.000 amostras**.
+1. **Controlador em tempo real no Arduino Uno (`16 MHz`, `2 KB` de RAM):** gera PWM em hardware a `2 kHz`, conta pulsos do encoder por interrupção externa, executa o ensaio automático de identificação (`D`), guarda o modelo na EEPROM com `CRC-16` e roda o controlador PI digital com período fixo de `20 ms`.
+2. **Painel de operação e análise no navegador (`web/`, HTML/CSS/JS puro + Web Serial):** permite ajustar a RPM dentro da faixa ensaiada, manter uma biblioteca local de modelos em JSON, acompanhar os gráficos ao vivo e rodar o estimador numérico em `float64` (`identificacao_z.js`) para sistemas de **1, 2 ou 3 polos**, inclusive a partir de planilhas CSV com mais de **20.000 amostras**.
 
 ```mermaid
 flowchart LR
@@ -48,171 +46,142 @@ flowchart LR
   PI -->|"Duty %"| PWM
 ```
 
-> **Independência da malha:** o controle não roda no navegador. Se o cabo USB ou a aba do navegador forem fechados durante uma sessão, o Uno mantém a regulação até cumprir o prazo de segurança `sessionUs` (`180 s`) e então leva o PWM a `0%`.
+> A malha fechada roda inteira no Uno. Se a aba do navegador fechar ou o cabo USB desconectar no meio de uma sessão, a placa mantém a regulação até o prazo `sessionUs` (`180 s`) e depois leva o PWM a `0%`.
 
 ---
 
-## 2. Hardware, Temporizadores e Aquisição de Velocidade
+## 2. Hardware: PWM a 2 kHz e leitura do encoder
 
-### 2.1. Geração de PWM de alta resolução (`Timer1` em `src/main.cpp`)
-O `analogWrite()` padrão do Arduino opera a `490 Hz` com apenas `8 bits` (`256` níveis), o que deixaria apenas `25` degraus úteis dentro da janela autorizada de `5%` a `15%` de duty cycle. Para eliminar essa quantização no comando do conversor `0–10 V`, o `setup()` configura diretamente o **Timer1** no **Modo 14** (*Fast PWM com topo em `ICR1`*, sem prescaler, `CS10 = 1`):
+### 2.1. Timer1 em 16 bits (`src/main.cpp`, linhas 57–70 e 427–432)
+O `analogWrite()` padrão do Arduino trabalha a `490 Hz` com `8 bits` (`256` níveis), o que deixaria apenas `25` degraus úteis entre `5%` e `15%` de duty cycle. Para ganhar resolução fina sobre o conversor `0–10 V`, o `setup()` programa diretamente o **Timer1** no **Modo 14** (*Fast PWM com topo em `ICR1`*, prescaler `1`, `CS10 = 1`):
 
 $$f_{\text{PWM}} = \frac{16\,\text{MHz}}{1 \times (7999 + 1)} = 2000\,\text{Hz}, \qquad \Delta\text{Duty} = \frac{100\%}{8000} = 0{,}0125\%\text{ por contagem}$$
 
-Na faixa de operação de `5%` a `15%` (`400` a `1200` ticks), o controlador dispõe de **800 níveis efetivos de comando**. Em `writeDuty()`, os extremos `0%` (`ticks == 0`) e `100%` (`ticks == 8000`) preparam o latch `PORTB1` antes de desconectar `COM1A1`, evitando o pulso estreito residual típico do modo Fast PWM do AVR em `OCR1A = 0`.
+Dentro da janela autorizada de `5%` a `15%` (`400` a `1200` ticks), o controlador passa a ter **800 níveis efetivos de comando**. Em `writeDuty()`, os extremos `0%` (`ticks == 0`) e `100%` (`ticks == 8000`) posicionam o bit `PORTB1` antes de desligar `COM1A1`, eliminando o pulso residual de 1 ciclo de clock típico do modo Fast PWM do AVR quando `OCR1A = 0`.
 
-### 2.2. Leitura do encoder por interrupção e cópia atômica
-O encoder `E38S6G5-1000B-G24N` fornece `1000` pulsos por volta com saídas NPN de coletor aberto:
-- **Canal A (`D2` / `INT0`):** dispara a rotina `edge()` a cada borda de subida.
-- **Canal B (`D3` / `PD3`):** lido diretamente pelo registrador de porta `PIND & _BV(PD3)` em poucos ciclos de clock para distinguir rotação direta (`countForward`) de rotação reversa (`countReverse`).
-- **Seção crítica (`snapshot()`):** como o ATmega328P é uma CPU de `8 bits`, ler variáveis `uint16_t` de `16 bits` fora da ISR exige `ATOMIC_BLOCK(ATOMIC_RESTORESTATE)` para impedir que uma interrupção altere o byte alto no meio da leitura.
+### 2.2. Interrupção externa e leitura atômica (`src/main.cpp`, linhas 48–55 e 453–463)
+O encoder incremental `E38S6G5-1000B-G24N` entrega `1000` pulsos por volta com saídas NPN de coletor aberto:
+- O canal A (`D2` / `INT0`) chama `edge()` em cada borda de subida.
+- O canal B (`D3` / `PD3`) é lido direto no registrador `PIND & _BV(PD3)` para separar pulsos diretos (`countForward`) de pulsos reversos (`countReverse`).
+- Como a CPU AVR é de `8 bits`, ler um contador `uint16_t` fora da interrupção leva duas instruções; `snapshot()` envolve a cópia em `ATOMIC_BLOCK(ATOMIC_RESTORESTATE)` para evitar leitura rasgada quando uma borda cai entre o byte baixo e o alto.
 
-A conversão para velocidade em cada janela decorrida $\Delta t$ (`elapsed`, em microssegundos) é exata:
+Em cada intervalo medido $\Delta t_{\mu\text{s}}$ (`elapsed`), a velocidade instantânea é:
 
 $$\text{RPM}[k] = \frac{60 \times 10^6}{\text{PPR}} \cdot \frac{\Delta N}{\Delta t_{\mu\text{s}}} = 60\,000 \cdot \frac{\Delta N}{\Delta t_{\mu\text{s}}}$$
 
-Para $\text{PPR} = 1000$ e $\Delta t = 20\,000\,\mu\text{s}$, um único pulso equivale a **3,0 RPM** (quantização natural da janela de `20 ms`).
+Com $\text{PPR} = 1000$ e janela de `20 ms`, uma variação de `1` pulso na contagem equivale a **3,0 RPM**.
 
 ---
 
-## 3. Explicação Detalhada do Firmware (`include/` e `src/`)
+## 3. Por dentro do firmware (`include/` e `src/`)
 
-### 3.1. `include/config.h` — Parâmetros de engenharia e modos de operação
-Centraliza toda a configuração compilada e valida invariantes em tempo de compilação via `static_assert` (evitando estouro de `uint32_t` na duração máxima do ensaio D e limites incoerentes de janelas). Define a chave `MODO_OPERACAO`:
+### 3.1. `include/config.h` — Limites físicos e modos de operação
+Reúne todos os parâmetros compilados e confere limites com `static_assert` (evitando estouro de `uint32_t` na duração máxima do ensaio D). A macro `MODO_OPERACAO` adapta o firmware à condição mecânica da transmissão:
 
-| Parâmetro / Comportamento | `MODO_OPERACAO = 1` (Normal · engrenagem íntegra) | `MODO_OPERACAO = 2` (Bypass · engrenagem danificada) |
+| Parâmetro | `MODO_OPERACAO = 1` (engrenagem nova) | `MODO_OPERACAO = 2` (bypass · engrenagem gasta) |
 | :--- | :--- | :--- |
-| Pulsos reversos (`ignoreReverse`) | `false` — qualquer pulso reverso aborta com `Result::reverse` | `true` — pulsos reversos são somados em `rev_ign` e ignorados pela malha |
-| Etapas do ensaio `D` (`diagnosticStages`) | `7` patamares (`Base`, `100%`, `Base`, `50%`, `Base`, `100%`, `Base`) | `3` patamares (`Base 20 s` → `Degrau 20 s` → `Retorno 20 s`, total `~60 s`) |
-| Conferência prévia de base (`baseSamplesPerBin`) | `5` amostras/bloco (`10 s` em PWM fixo antes de fechar o PI) | `3` amostras/bloco (`6 s` em PWM fixo antes de fechar o PI) |
-| Tempo máximo sem pulsos (`noMotionUs`) | `1,0 s` | `2,0 s` (tolera falha momentânea de dente sem desligar por falso erro de sensor) |
-| Filtro digital na realimentação (`filterTauS`) | `0,0 s` (desligado) | `0,50 s` (filtro IIR passa-baixas no domínio Z antes do somador do PI) |
-| Taxa máxima de variação do PWM (`pwmSlewPctPerS`) | `0,0 %/s` (sem rampa adicional) | `15,0 %/s` (`0,30` ponto percentual por amostra de `20 ms`) |
-| Constante de malha fechada mínima (`minClosedLoopLambdaS`) | `0,0 s` (SIMC padrão) | `1,2 s` + regra da metade de Skogestad |
+| Pulsos reversos (`ignoreReverse`) | `false` — encerra a sessão com `Result::reverse` | `true` — soma em `rev_ign` para diagnóstico e ignora na malha |
+| Etapas do ensaio `D` (`diagnosticStages`) | `7` patamares (`Base`, `100%`, `Base`, `50%`, `Base`, `100%`, `Base`) | `3` patamares (`Base 20 s` → `Degrau 20 s` → `Retorno 20 s`, `~60 s`) |
+| Conferência prévia de base (`baseSamplesPerBin`) | `5` amostras/bloco (`10 s` em PWM fixo antes do PI) | `3` amostras/bloco (`6 s` em PWM fixo antes do PI) |
+| Timeout sem pulsos (`noMotionUs`) | `1,0 s` | `2,0 s` (tolera escorregão pontual de dente sem falso erro de sensor) |
+| Filtro digital na realimentação (`filterTauS`) | `0,0 s` (desligado) | `0,50 s` (filtro IIR passa-baixas antes do somador do PI) |
+| Rampa máxima do PWM (`pwmSlewPctPerS`) | `0,0 %/s` (sem limite de rampa) | `15,0 %/s` (`0,30` ponto percentual por ciclo de `20 ms`) |
+| Constante mínima de malha fechada | `0,0 s` (SIMC clássico) | `1,2 s` com regra da metade de Skogestad |
 
-**Por que trabalhar entre `5%` e `15%` de PWM?** Nessa faixa (`0,5 V` a `1,5 V` na entrada analógica do inversor), o motor parte acima da zona morta e excursiona com segurança mecânica mesmo com a engrenagem desgastada. Subir além de `15%` aumenta a relação sinal-ruído em bancadas íntegras, mas com dentes danificados eleva a energia cinética e os impactos mecânicos; caso os limites `basePct` ou `stepPct` sejam alterados no futuro, o firmware invalida automaticamente os modelos anteriores da EEPROM para obrigar nova calibração na nova região linear.
+**Sobre a faixa de `5%` a `15%` de PWM:** essa janela entrega `0,5 V` a `1,5 V` na entrada analógica do inversor, suficiente para tirar o motor da inércia e abrir cerca de `30 RPM` de excursão sem forçar impactos fortes nos dentes gastos. Em uma transmissão nova, ampliar `stepPct` melhora a relação sinal-ruído; se `basePct` ou `stepPct` forem alterados no código, o Uno recusa automaticamente modelos antigos da EEPROM para exigir nova identificação na nova faixa.
 
 ---
 
-### 3.2. `include/model.h` — Memória enxuta (`Trace`), ajuste de $G(s)$, discretização $G(z)$ e controlador PI
+### 3.2. `include/model.h` — Curva `Trace`, ajuste de $G(s)$, discretização ZOH e PI
 
-1. **Buffer compacto `Trace` (200 bytes de RAM):**
-   Em vez de guardar milhares de `float` (inviável nos `2048 bytes` do Uno), cada etapa do ensaio D divide a janela temporal em `100` blocos (`uint16_t rpm[100]`). Com `diagnosticSamples = 10` amostras de `20 ms` por bloco, os `100` blocos cobrem `20 s`. Se a planta ainda não acomodou, `Controller::extendWindow()` chama `Trace::compact()`, que tira a média de cada par adjacente `(rpm[2*i] + rpm[2*i+1] + 1) / 2` nos primeiros `50` índices e dobra `blockSamples`, estendendo a janela para `40 s` (e `80 s` no Modo 1) **sem alocar um único byte adicional**.
-2. **Estatística de regime (`Trace::tail()`):**
-   Nos `20` blocos finais da janela (`80..99`), calcula:
-   - `mean`: média estacionária do patamar;
-   - `noise`: desvio-padrão amostral nos `20` blocos finais;
-   - `drift`: diferença absoluta entre a média da primeira metade (`80..89`) e da segunda metade (`90..99`), usada para testar acomodação.
-3. **Identificação FOPDT (`Model::fit()`):**
-   Ajusta o modelo contínuo de primeira ordem com tempo morto:
-   $$G(s) = \frac{K e^{-L s}}{\tau s + 1}$$
-   - Ganho estático: $K = \dfrac{y_{\text{alto}} - y_{\text{baixo}}}{\Delta u}$ (em $\text{RPM}/\%$).
-   - Método dos dois pontos de Smith: encontra por interpolação linear os tempos $t_{28}$ e $t_{63}$ em que a curva cruza $28{,}3469\%$ ($1 - e^{-1/3}$) e $63{,}2121\%$ ($1 - e^{-1}$) do degrau:
-     $$\tau = 1{,}5\,(t_{63} - t_{28}), \qquad L = \max(0,\; t_{63} - \tau)$$
-   - **Proteção contra dentes quebrados no Modo 2:** em `Trace::crossing()`, cada bloco passa por uma **mediana de 3 pontos** (`median3(left, now, right)`), impedindo que um salto espúrio dispare o cruzamento antes da hora (em curvas monotônicas limpas, a mediana de 3 pontos preserva o valor exato). Se o ruído extremo ainda inviabilizar os dois cruzamentos, o Modo 2 recorre ao **método integral da área** (`Model::stepArea()`), em que $\int_0^\infty \left(1 - \frac{y(t)-y_0}{\Delta y}\right) dt = L + \tau$.
-4. **Discretização ZOH exata (`Model::toDiscreteZ()`):**
-   Converte $G(s)$ para o domínio Z com período $T_s = 0{,}02\text{ s}$:
+1. **Vetor `Trace` de 200 bytes (linhas 13–51):**
+   Com `2.048 bytes` de RAM total no ATmega328P, cada fase do ensaio D resume a janela em `100` médias inteiras (`uint16_t rpm[100]`). Começando com `10` amostras de `20 ms` por bloco, os `100` pontos cobrem `20 s`. Quando uma planta lenta precisa de mais tempo para acomodar, `Trace::compact()` tira a média de cada par vizinho nos primeiros `50` blocos e `extendWindow()` dobra `blockSamples`, estendendo a janela para `40 s` (e `80 s` no Modo 1) com os mesmos `200 bytes`.
+2. **Avaliação de regime (`Trace::tail()`):**
+   Nos `20` blocos finais (`80..99`), calcula a média (`mean`), o desvio-padrão (`noise`) e a deriva entre as metades `80..89` e `90..99` (`drift`).
+3. **Ajuste de $G(s)$ (`Model::fit()`, linhas 89–165):**
+   Identifica o modelo contínuo de primeira ordem com atraso (FOPDT):
+   $$G(s) = \frac{K e^{-L s}}{\tau s + 1}, \qquad K = \frac{y_{\text{alto}} - y_{\text{baixo}}}{\Delta u}$$
+   Pelo método dos dois pontos de Smith, interpola os instantes $t_{28}$ e $t_{63}$ em que a subida atinge $28{,}35\%$ ($1 - e^{-1/3}$) e $63{,}21\%$ ($1 - e^{-1}$) da variação total:
+   $$\tau = 1{,}5\,(t_{63} - t_{28}), \qquad L = \max(0,\; t_{63} - \tau)$$
+   No Modo 2, `Trace::crossing()` passa uma **mediana de 3 blocos** (`median3`) antes de detectar o cruzamento, evitando que um salto ou queda isolada a `0 RPM` antecipe $t_{28}$ ou $t_{63}$ (em sinais monotônicos, a mediana preserva o ponto exato). Se o ruído ainda impedir os dois cruzamentos, o Modo 2 calcula $L + \tau$ pela área acima da curva normalizada (`Model::stepArea()`).
+4. **Discretização ZOH no próprio Uno (`Model::toDiscreteZ()`, linhas 169–174):**
+   Converte $G(s)$ para o domínio Z em $T_s = 0{,}02\text{ s}$ e publica os coeficientes em `# modelo_z`:
    $$G(z) = \frac{b_1 \, z^{-n_k}}{1 + a_1 \, z^{-1}}, \qquad a_1 = -e^{-T_s/\tau}, \quad b_1 = K(1 + a_1), \quad n_k = \operatorname{round}\!\left(\frac{L}{T_s}\right) + 1$$
-5. **Validação física (`Model::plausible()`):**
-   Qualquer modelo vindo da EEPROM ou do comando `M` (arquivo JSON) só é aceito se todos os valores forem finitos e positivos, $|K \cdot \Delta u - (y_{\text{alto}} - y_{\text{baixo}})| \le 0{,}25\,\Delta y$, $K_p K \le 5$ e $T_i = K_p / K_i \ge T_s$.
-6. **PI posicional com anti-windup e *bumpless transfer* (`PiController`):**
-   - Ao sair da conferência de base (`PWM = 5%` fixo) para o modo `control`, `pi.track(duty, error, kp)` inicializa `integral = duty - kp * error`, garantindo continuidade exata no comando (`0%` de salto na transição).
-   - A cada ciclo de `20 ms`, `pi.update()` limita a parcela integral dinamicamente a `[lo - proportional, hi - proportional]`, evitando *windup* quando o atuador encosta em `5%` ou `15%`.
+5. **Equivalência entre `PiController::update()` e $C(z)$ (linhas 193–201):**
+   A cada ciclo $T_s$, o código executa o PI na forma posicional com limite dinâmico na integral (*anti-windup* em `[lo, hi] = [5%, 15%]`):
+   $$I[k] = \operatorname{clip}\!\big(I[k-1] + K_i T_s \, e[k],\; u_{\min} - K_p e[k],\; u_{\max} - K_p e[k]\big), \qquad u[k] = \operatorname{clip}\!\big(K_p e[k] + I[k],\; u_{\min},\; u_{\max}\big)$$
+   Fora da saturação, subtrair $u[k] - u[k-1]$ resulta em $u[k] - u[k-1] = (K_p + K_i T_s)e[k] - K_p e[k-1]$, cuja transformada Z é exatamente o controlador discreto por Euler regressivo exibido no painel e em `# modelo_z`:
+   $$C(z) = \frac{U(z)}{E(z)} = \frac{q_0 + q_1 z^{-1}}{1 - z^{-1}}, \qquad q_0 = K_p + K_i T_s, \quad q_1 = -K_p$$
+   Na passagem da conferência de base (`PWM = 5%` fixo) para a malha fechada, `pi.track(duty, error, kp)` ajusta `integral = duty - kp * error`, evitando degrau no comando (*bumpless transfer*).
 
 ---
 
-### 3.3. `include/controller.h` — Máquina de estados, segurança e rejeição de ruído no Modo 2
+### 3.3. `include/controller.h` — Supervisão e rejeição de ruído no Modo 2
 
-A função `Controller::sample()` executa primeiro seis verificações invariantes em **todos** os modos ativos:
-1. **Grade de tempo (`Result::timing`):** aborta se $\Delta t \notin [16\,\text{ms},\; 24\,\text{ms}]$.
-2. **Sobrevelocidade (`Result::overspeed`):** aborta se $|\text{RPM}| > 600\,\text{RPM}$.
-3. **Sentido reverso (`Result::reverse`):** ativo no Modo 1; ignorado no Modo 2.
-4. **Perda de sinal do encoder (`Result::sensor`):** aborta se o motor receber PWM sem produzir bordas por `1 s` (Modo 1) ou `2 s` (Modo 2).
-5. **Prazo máximo do ensaio D (`Result::expired`):** impede identificação infinita.
-6. **Prazo de sessão (`Result::finished`):** encerra a regulação após `180 s`.
+Em `Controller::sample()`, seis checagens rodam em toda amostra ativa: prazo da grade de `20 ms` (`±4 ms`), teto de `600 RPM`, pulso reverso (no Modo 1), falta de bordas por `noMotionUs`, tempo máximo do ensaio D e duração máxima da sessão (`180 s`). Qualquer falha corta o duty para `0%`.
 
-#### Como o Modo 2 elimina a oscilação *bang-bang* (`5% ↔ 15%`) sem criar erro estacionário
-Com a engrenagem danificada, a leitura bruta apresenta quedas breves a `0 RPM`. Sem tratamento, uma queda de `73 RPM` para `0 RPM` gera um erro instantâneo de `+73 RPM`, empurrando o PWM ao teto; `20 ms` depois, o pico seguinte empurra o PWM ao piso (`bang-bang` a ~3 Hz). O Modo 2 resolve isso com três mecanismos coordenados em `controller.h` e `model.h`:
+#### Como o Modo 2 evita oscilação *bang-bang* (`5% ↔ 15%`) sem erro estacionário
+Com dentes gastos na engrenagem, a leitura bruta cai brevemente a `0 RPM`. Sem filtragem, uma queda de `73 RPM` para `0 RPM` cria erro instantâneo de `+73 RPM` e joga o PWM para `15%`; na amostra seguinte a leitura volta e o PWM bate em `5%`. Três ajustes atuam juntos para estabilizar o comando:
 
-1. **Filtro digital IIR passa-baixas no domínio Z (`filterTauS = 0,50 s`):**
-   $$\alpha = 1 - e^{-T_s / \tau_f} \approx 0{,}0392, \qquad y_f[k] = y_f[k-1] + \alpha\,(y[k] - y_f[k-1])$$
-   cuja função de transferência discreta tem ganho estático unitário ($F(1) = 1$):
-   $$F(z) = \frac{\alpha}{1 - (1 - \alpha)z^{-1}}$$
-   Uma queda isolada de `20 ms` a `0 RPM` altera $y_f[k]$ em menos de `4%`, preservando a média real da rotação.
-2. **Sintonia SIMC acoplada à regra da metade de Skogestad (`model.h`):**
-   Como o filtro $F(z)$ está em série na malha fechada, sua constante de tempo $\tau_f$ precisa entrar no projeto do controlador para não reduzir a margem de fase. Ordenando $\tau_{\text{lento}} = \max(\tau, \tau_f)$ e $\tau_{\text{rápido}} = \min(\tau, \tau_f)$:
+1. **Filtro digital IIR passa-baixas na realimentação (`filterTauS = 0,50 s`, linhas 109–112):**
+   $$\alpha = 1 - e^{-T_s / \tau_f} \approx 0{,}0392, \qquad y_f[k] = y_f[k-1] + \alpha\,(y[k] - y_f[k-1]), \qquad F(z) = \frac{\alpha}{1 - (1 - \alpha)z^{-1}}$$
+   Como $F(1) = 1$, o filtro não altera o valor médio da RPM em regime, mas reduz o impacto de uma queda isolada de `20 ms` a menos de `4%`.
+2. **Sintonia SIMC com regra da metade de Skogestad (`include/model.h`, linhas 140–151):**
+   Incorpora a constante $\tau_f$ do filtro ao modelo equivalente antes de calcular os ganhos, preservando a margem de fase. Com $\tau_{\text{lento}} = \max(\tau, \tau_f)$ e $\tau_{\text{rápido}} = \min(\tau, \tau_f)$:
    $$\tau_{\text{eq}} = \tau_{\text{lento}} + 0{,}5\,\tau_{\text{rápido}}, \qquad L_{\text{eq}} = L + 0{,}5\,\tau_{\text{rápido}}$$
    $$\lambda = \max(1{,}2\,\text{s};\; 2\tau_{\text{eq}};\; 3L_{\text{eq}};\; 10T_s), \qquad K_p = \frac{\tau_{\text{eq}}}{K(\lambda + L_{\text{eq}})}, \qquad K_i = \frac{K_p}{\min(\tau_{\text{eq}},\; 4(\lambda + L_{\text{eq}}))}$$
-3. **Limitador de rampa (*slew-rate*) desacoplado do integrador (`15 %/s`):**
-   Limita a variação máxima de saída a `0,30%` por amostra (`maxStep = pwmSlewPctPerS * dt`). Crucialmente, o firmware **não** chama `pi.track()` quando o limitador de rampa atua: como as quedas a `0 RPM` são assimétricas (sempre para baixo), rastrear a rampa retificaria os pulsos proporcionais e deslocaria a média estacionária em cerca de `-4 RPM`. Deixando o anti-windup restrito aos limites físicos `[5%, 15%]` dentro de `pi.update()`, o erro médio converge exatamente para zero.
+3. **Limitador de rampa separado do integrador (`15 %/s`, linhas 116–122):**
+   Restringe a variação do PWM a `0,30%` por amostra. Detalhe importante: o código não chama `pi.track()` quando essa rampa limita a saída. Como as falhas da engrenagem caem sempre para baixo (`0 RPM`), realimentar o corte de rampa no integrador retificaria os pulsos proporcionais e deixaria a velocidade média cerca de `4 RPM` abaixo da referência. Mantendo o anti-windup apenas nos batentes `[5%, 15%]`, o erro médio zera.
+
+**Por que usar PI em vez de PID ($K_d = 0$)?** A `1000 PPR` e `20 ms`, o degrau mínimo de quantização de `1` pulso vale `3 RPM`, o que representa uma derivada aparente de $\frac{3\,\text{RPM}}{0{,}02\,\text{s}} = 150\,\text{RPM/s}$ (e mais de `3.500 RPM/s` numa falha de dente). Multiplicar isso por $K_d$ saturaria o atuador continuamente, sem ganho dinâmico relevante numa planta de motor + inversor dominada por um polo de 1ª ordem.
 
 ---
 
-### 3.4. `src/main.cpp` — EEPROM com CRC-16 e protocolo serial não bloqueante
+### 3.4. `src/main.cpp` — EEPROM com CRC-16 e serial não bloqueante
 
-- **Persistência segura (`saveModelEEPROM` / `loadModelEEPROM`):** grava a assinatura `0xB0CB`, a estrutura `Stored` (parâmetros da planta, ganhos PI, erros de ensaio e os valores `basePct`, `stepPct` e `PPR` vigentes) e o `CRC-16-CCITT` calculado byte a byte. Ao conectar o painel web, o sinal `DTR` reinicia o Uno e `restoreModel()` recupera o modelo da EEPROM sem exigir novo ensaio D.
-- **Leitura e escrita serial sem travar a malha:** `commands()` processa **1 byte por passagem do `loop()`**, e `telemetry()` verifica `Serial.availableForWrite() >= 60` antes de imprimir a linha CSV `t_ms,fase,contagem,delta,rpm,pwm_pct,ref_rpm,perdidas`. Se o buffer TX da UART encher, incrementa `dropped` em vez de bloquear `Serial.print()` e perder o prazo de `20 ms`.
+- **EEPROM formato v2 (`saveModelEEPROM` / `loadModelEEPROM`, linhas 190–256):** grava a assinatura `0xB0CB`, os parâmetros da planta e do PI junto com `basePct`, `stepPct` e `PPR`, seguidos de `CRC-16-CCITT` (`_crc_ccitt_update`). Quando o navegador abre a porta serial, o pulso em `DTR` reinicia o Uno e `restoreModel()` recarrega o modelo salvo sem precisar repetir o ensaio D.
+- **Comunicação sem atrasar a grade de `20 ms` (`commands` e `telemetry`, linhas 402–424):** a serial lê apenas `1 byte` por passagem do `loop()`, e a telemetria CSV só escreve quando `Serial.availableForWrite() >= 60`. Se o buffer TX encher, incrementa a coluna `perdidas` em vez de bloquear `Serial.print()`.
 
 ---
 
-## 4. Explicação dos Módulos Web e Identificação no Domínio Z (1ª, 2ª e 3ª Ordem)
+## 4. Painel web e identificação no domínio Z (1, 2 e 3 polos)
 
-### 4.1. Organização de `web/`
-- **`monitor.js` e `serie.js`:** gerenciam a porta Web Serial (`115200 baud`), interpretam tanto a telemetria CSV quanto os cabeçalhos `# cfg`, `# modelo`, `# modelo_z` e `# estado`, mantêm a janela deslizante de `1 s` (exibindo `Média ± desvio` em destaque e `atual RPM` abaixo) e desenham o gráfico multicanal em Canvas de alta densidade (`devicePixelRatio`).
-- **`modelos.js` e `controle.js`:** mantêm a biblioteca local (`localStorage`), validam compatibilidade do JSON com o `config.h` da placa antes de montar o comando `M...`, permitem alternar entre sintonias *Conservadora*, *Padrão (SIMC)* e *Rápida* e sincronizam slider, botões `±1`/`±10`, atalhos percentuais, favoritos e parada de emergência (`Esc` → comando `S`).
-- **`equacoes.js`:** motor tipográfico leve e 100% offline que constrói árvores DOM matemáticas com barra de fração real (`.m-frac`), variáveis em itálico serifado (`STIX Two Math` / `Cambria Math`), expoentes nativos e separadores invisíveis (`.m-sr`) para preservar a cópia em texto puro.
+### 4.1. Módulos da interface (`web/`)
+- `monitor.js` e `serie.js`: gerenciam a conexão Web Serial a `115200 baud`, interpretam o CSV e as linhas `# cfg`, `# modelo`, `# modelo_z` e `# estado`, calculam a média móvel de `1 s` (`Média ± desvio` acima e `atual RPM` abaixo) e desenham o gráfico principal.
+- `modelos.js` e `controle.js`: mantêm a biblioteca no `localStorage`, conferem a compatibilidade de qualquer JSON antes de montar o comando `M...`, permitem testar as sintonias *Conservadora*, *Padrão (SIMC)* e *Rápida* e sincronizam slider, botões `±1`/`±10`, favoritos e parada imediata (`Esc` → comando `S`).
+- `equacoes.js`: formata frações empilhadas, expoentes e equações a diferenças diretamente em DOM/CSS (`STIX Two Math` / `Cambria Math`), funcionando 100% offline nos computadores do laboratório.
 
-### 4.2. Algoritmo de Identificação no Domínio Z (`web/identificacao_z.js`)
-Projetado para atender à identificação discreta de sistemas de **1ª, 2ª ou 3ª ordem** ($n_a \in \{1, 2, 3\}$ polos, $n_b \in \{1, n_a\}$ zeros e atraso $n_k$ amostras), operando sobre dados ao vivo ou planilhas externas de mais de `20.000` linhas:
+### 4.2. Estimador multi-ordem no domínio Z (`web/identificacao_z.js`)
+Ajusta modelos discretos racionais de **1ª, 2ª ou 3ª ordem** ($n_a \in \{1, 2, 3\}$ polos, $n_b \in \{1, n_a\}$ zeros e atraso $n_k$ amostras) sobre os desvios $\Delta u[k] = u[k] - u_0$ e $\Delta y[k] = y[k] - y_0$:
 
 $$G(z) = \frac{B(z^{-1})}{A(z^{-1})} z^{-(n_k - 1)} = \frac{b_1 z^{-1} + b_2 z^{-2} + \dots + b_{n_b} z^{-n_b}}{1 + a_1 z^{-1} + a_2 z^{-2} + \dots + a_{n_a} z^{-n_a}} z^{-(n_k - 1)}$$
 
-Equivalente no tempo discreto à equação a diferenças com ponto de operação $(u_0, y_0)$:
+No tempo discreto, a saída simulada obedece à equação a diferenças:
 
 $$y[k] = -\sum_{i=1}^{n_a} a_i \, y[k - i] + \sum_{j=1}^{n_b} b_j \, u[k - n_k - j + 1] + c_0, \qquad c_0 = y_0\!\left(1 + \sum_{i=1}^{n_a} a_i\right) - u_0 \sum_{j=1}^{n_b} b_j$$
 
-O pipeline numérico executa cinco estágios:
+Etapas do cálculo:
 
-1. **Leitura universal e decimação conservativa (`parseCSVExterno` e `decimarBlocos`):**
-   Detecta automaticamente separadores (`,`, `;`, `\t`), decimais no padrão brasileiro (`72,8`) e formato de 8 colunas do Uno ou planilhas `u,y` / `t,u,y`. Quando detecta mais de `5%` de quedas espúrias a `0 RPM` com PWM ativo (modo `Automático`), aplica **decimação por média em blocos** ($T_s = 0{,}20\text{ s}$), que reduz o ruído preservando exatamente o ganho estático DC da planta.
-2. **Estimativa inicial ARX e reflexão de polos (`estimarARX` e `estabilizarA`):**
-   Monta as equações normais $(\Phi^T \Phi + \lambda I)\theta = \Phi^T Y$ e resolve por eliminação de Gauss com pivoteamento parcial. Se qualquer raiz $p_i$ de $A(z)$ tiver $|p_i| \ge 0{,}999$, reflete o polo para dentro do círculo unitário ($p_i \leftarrow 0{,}999 \, p_i / |p_i|$), reconstrói $A(z)$ e recalcula o numerador $B(z)$ ótimo por mínimos quadrados com $A(z)$ fixo.
-3. **Refinamento Steiglitz-McBride e Output-Error por Levenberg-Marquardt (`refinarOE`):**
-   - *Por que não parar no ARX?* O modelo ARX assume estrutura $A(z^{-1})y[k] = B(z^{-1})u[k-n_k] + e[k]$, o que acopla o denominador $A(z^{-1})$ ao espectro do ruído. Sob ruído branco de medição (como o jitter do encoder), o ARX desloca sistematicamente os polos estimados.
-   - O algoritmo aplica iterações de **Steiglitz-McBride / Variáveis Instrumentais** pré-filtrando entrada e saída por $1/A^{(m)}(z^{-1})$, seguidas de otimização não linear **Output-Error (Levenberg-Marquardt)** sobre o erro de simulação pura $e_{\text{OE}}[k] = y[k] - \hat{y}_{\text{sim}}[k]$, cujas sensibilidades analíticas são $\frac{\partial \hat{y}[k]}{\partial a_i} = -\frac{1}{A(z^{-1})}\hat{y}[k-i]$ e $\frac{\partial \hat{y}[k]}{\partial b_j} = \frac{1}{A(z^{-1})}u[k-n_k-j+1]$.
-4. **Cálculo fechado de polos e mapeamento contínuo (`raizesPolinomio`):**
-   Calcula todas as raízes de $z^{n_a} + a_1 z^{n_a-1} + \dots + a_{n_a} = 0$ sem bibliotecas externas:
-   - Grau 1: $p_1 = -a_1$;
-   - Grau 2: fórmula quadrática numericamente estável (evita cancelamento catastrófico somando raízes de mesmo sinal);
-   - Grau 3: método algébrico/trigonométrico de Cardano (3 raízes reais via $\cos(\theta/3)$ quando $\Delta \le 0$, ou 1 raiz real + par complexo conjugado quando $\Delta > 0$) seguido de polimento por Newton-Raphson e deflação quadrática.
-   - Para pares complexos conjugados $p = r e^{\pm j\theta}$, mapeia ao plano $s$ por $s = \frac{\ln p}{T_s} = \sigma \pm j\omega_d$, extraindo a frequência natural $\omega_n = \sqrt{\sigma^2 + \omega_d^2}$ e o fator de amortecimento $\zeta = -\sigma / \omega_n$.
-5. **Comparação multi-ordem por FIT (%) e BIC (`compararOrdens`):**
-   Avalia simultaneamente modelos de 1, 2 e 3 polos segundo a métrica NRMSE do MATLAB e o Critério de Informação Bayesiano:
+1. **Leitura de CSV e decimação em blocos (`parseCSVExterno` e `decimarBlocos`):** aceita logs de 8 colunas do Uno ou planilhas `u,y` / `t,u,y` separadas por `,`, `;` ou `Tab` (inclusive com vírgula decimal PT-BR). Quando encontra mais de `5%` de quedas a `0 RPM` com comando ativo no modo `Automático`, agrupa amostras por média em blocos de `0,20 s`, reduzindo a variância sem alterar o ganho DC.
+2. **Inicialização ARX e reflexão de polos (`estimarARX` e `estabilizarA`):** resolve o sistema linear $(\Phi^T \Phi + \lambda I)\theta = \Phi^T Y$ por eliminação de Gauss com pivoteamento parcial. Se alguma raiz $p_i$ de $A(z)$ tiver $|p_i| \ge 0{,}999$, reflete o polo para dentro do círculo unitário e recalcula $B(z)$.
+3. **Refinamento Steiglitz-McBride e Output-Error via Levenberg-Marquardt (`refinarOE`):** o ARX puro assume ruído filtrado por $1/A(z^{-1})$, o que puxa os polos para valores errados quando o ruído de medição é forte. Por isso, o algoritmo pré-filtra os regressores por $1/A^{(m)}(z^{-1})$ (Steiglitz-McBride / variáveis instrumentais) e depois minimiza diretamente o erro de simulação livre $\sum (y[k] - \hat{y}_{\text{sim}}[k])^2$ por Levenberg-Marquardt.
+4. **Polos exatos, amortecimento e frequência natural (`raizesPolinomio`):** extrai as raízes de $A(z)$ por fórmula fechada (1º grau, Bhaskara numericamente estável no 2º grau e Cardano + polimento de Newton-Raphson no 3º grau). Nos pares complexos $p = r e^{\pm j\theta}$, aplica $s = \frac{\ln p}{T_s} = \sigma \pm j\omega_d$ para informar $\omega_n = \sqrt{\sigma^2 + \omega_d^2}$ e $\zeta = -\sigma / \omega_n$.
+5. **Escolha automática da ordem por BIC (`compararOrdens`):** compara 1, 2 e 3 polos pelo índice NRMSE (`FIT %`, mesmo critério do MATLAB) e pelo Critério de Informação Bayesiano:
    $$\text{FIT}(\%) = 100 \left(1 - \frac{\|y - \hat{y}\|_2}{\|y - \bar{y}\|_2}\right), \qquad \text{BIC} = N \ln(\text{MSE}) + (n_a + n_b)\ln(N)$$
-   Seleciona o modelo estável e fisicamente coerente de menor BIC, aplicando parcimônia (prefere ordem menor quando o ganho de FIT de uma ordem superior é inferior a `0,5%`).
+   Escolhe o modelo estável e fisicamente coerente de menor BIC, preferindo a menor ordem sempre que uma ordem acima melhorar o `FIT` em menos de `0,5%`.
 
 ---
 
-## 5. Resultados de Validação (Simulação e Bancada Real)
+## 5. Resultados medidos na bancada e nos testes
 
-1. **Testes automatizados do firmware (`tests/controller_test.cpp`):**
-   - Aprovados com zero avisos (`-Wall -Wextra -Werror`) tanto em `MODO_OPERACAO=1` quanto em `MODO_OPERACAO=2`, cobrindo identificação, rastreamento de referência `T<rpm>`, rejeição de perturbação de carga, comando `S` (PARAR), validação de modelos JSON (`M...`) e recusa de modelo incompatível na conferência de base.
-2. **Recuperação de ordem no Domínio Z (`identificacao_z.js`):**
-   - Sinal de 1ª ordem ($\tau = 0{,}45\text{ s}$): seleciona **1 polo** pelo BIC (`FIT = 98,5%`).
-   - Sinal de 2ª ordem subamortecido ($\zeta = 0{,}35,\; \omega_n = 4{,}0\text{ rad/s}$): seleciona **2 polos** complexos conjugados (`FIT = 98,9%`).
-   - Sinal de 3ª ordem ($p_1 = 0{,}92$ + par complexo $\zeta = 0{,}30,\; \omega_n = 6{,}0\text{ rad/s}$): seleciona **3 polos** (`FIT = 99,2%`).
-   - Planilha CSV de `22.000` amostras em formato PT-BR: processada e ajustada nas 3 ordens em `~240 ms`.
-3. **Ensaio experimental na bancada física (Modo 2, com engrenagem desgastada):**
-   - Ensaio `D` concluído em `~60 s` (`5% → 15% → 5%` de PWM, excursão de `~55 RPM` a `~85 RPM`).
-   - Em regulação de velocidade para referência de **`73 RPM`**, o controlador manteve média de **`72,8 ± 8,5 RPM`** (**erro médio de `+0,2 RPM`**) com comando PWM suave centrado em **`10,32%`**, sem bater nos limites de saturação.
+- **Testes C++ do firmware (`tests/controller_test.cpp`):** aprovados com `-Wall -Wextra -Werror` nos Modos `1` e `2`, cobrindo identificação, comando direto `T<rpm>`, degrau de carga, parada `S`, importação `M...` e bloqueio de modelo incompatível na conferência de base. Binário final do Uno: `22.942 bytes` de Flash (`71,1%`) e `730 bytes` de RAM (`35,6%`).
+- **Validação multi-ordem no domínio Z:** o critério BIC seleciona automaticamente **1 polo** no sinal de 1ª ordem (`FIT = 98,5%`), **2 polos** complexos conjugados no sinal subamortecido de 2ª ordem (`FIT = 98,9%`) e **3 polos** no sistema de 3ª ordem (`FIT = 99,2%`), além de processar planilhas CSV de `22.000` linhas em cerca de `240 ms`.
+- **Operação real com o motor (Modo 2):** ensaio `D` concluído em `~60 s` (`5% → 15% → 5%` de PWM, faixa de `~55 RPM` a `~85 RPM`, $K \approx 3{,}0\text{ RPM/\%}$). Em malha fechada com referência de **`73 RPM`**, a velocidade manteve média de **`72,8 ± 8,5 RPM`** (**erro médio de `+0,2 RPM`**) e duty estável em **`10,32%`**, sem oscilar entre os limites de `5%` e `15%`.
 
 ---
 
-## 6. Roteiro Rápido para Demonstração ao Professor
+## 6. Roteiro rápido para a apresentação
 
-1. **Abrir o painel:** executar `painel.bat` na raiz do projeto (abre `http://127.0.0.1:8000/` sem cache).
-2. **Mostrar o controle na bancada:** clicar em **Conectar ao Uno** → observar o modelo restaurado automaticamente da EEPROM (com $G(s)$, $G(z)$ e $C(z)$ formatados no cartão **Modelo da planta**) → escolher uma RPM na faixa e clicar em **Iniciar regulação**.
-3. **Demonstrar a identificação no Domínio Z (1, 2 e 3 polos):**
-   - Na seção **Identificação no Domínio Z · $G(z)$**, clicar em **Identificar G(z) da sessão** (ou carregar um arquivo `.log`/`.csv` de `20k+` pontos).
-   - Clicar nas linhas da tabela comparativa (**1ª ordem**, **2ª ordem**, **3ª ordem**) para exibir a mudança nas frações de $G(z)$, na equação a diferenças, na sobreposição da curva simulada e nas posições dos polos (`×`) e zeros (`○`) dentro do círculo unitário $|z| = 1$.
-   - Usar o seletor **1ª / 2ª / 3ª ordem → Demonstrar** para ilustrar como o critério BIC reconhece automaticamente quando os dados vêm de um sistema subamortecido de 2ª ou 3ª ordem.
+1. **Subir o painel:** abrir `painel.bat` (carrega `http://127.0.0.1:8000/` sem cache). Pela barra superior é possível alternar entre **Painel**, **Apresentação** e **Guia de ligação**.
+2. **Controle ao vivo no Uno:** clicar em **Conectar ao Uno**, mostrar o modelo recuperado da EEPROM com as frações de $G(s)$, $G(z)$ e $C(z)$ no cartão **Modelo da planta**, definir a rotação desejada e clicar em **Iniciar regulação**.
+3. **Domínio Z com 1, 2 e 3 polos:** na seção **Identificação no Domínio Z · $G(z)$**, clicar em **Identificar G(z) da sessão** (ou importar um `.csv`/`.log` longo). Clicar nas linhas de **1ª**, **2ª** e **3ª ordem** da tabela para mostrar a atualização das equações, a sobreposição entre curva medida e simulada e o deslocamento dos polos (`×`) e zeros (`○`) dentro do círculo unitário $|z| = 1$. Para ilustrar sistemas subamortecidos de ordem superior, selecionar **2ª ordem** ou **3ª ordem** e clicar em **Demonstrar**.

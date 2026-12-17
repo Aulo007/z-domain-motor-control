@@ -139,6 +139,7 @@
     comparacao.modelos.forEach((m, idx) => {
       const tr = document.createElement("tr");
       tr.tabIndex = 0;
+      tr.setAttribute("aria-selected", idx === indiceSel ? "true" : "false");
       if (idx === indiceSel) tr.className = "selecionada";
       const selecionar = () => { indiceSel = idx; renderizarResultados(); };
       tr.onclick = selecionar;
