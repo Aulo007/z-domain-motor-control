@@ -1,0 +1,39 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "PlatformIO: Build (uno)",
+            "type": "shell",
+            "command": "C:\\Users\\Administrator\\.platformio\\penv\\Scripts\\platformio.exe",
+            "args": ["run", "-e", "uno"],
+            "options": { "cwd": "${workspaceFolder}" },
+            "problemMatcher": "$platformio"
+        },
+        {
+            "label": "PlatformIO: Upload (uno)",
+            "type": "shell",
+            "command": "C:\\Users\\Administrator\\.platformio\\penv\\Scripts\\platformio.exe",
+            "args": ["run", "-e", "uno", "-t", "upload"],
+            "options": { "cwd": "${workspaceFolder}" },
+            "problemMatcher": "$platformio"
+        },
+        {
+            "label": "PlatformIO: Monitor serial 115200",
+            "type": "shell",
+            "command": "C:\\Users\\Administrator\\.platformio\\penv\\Scripts\\platformio.exe",
+            "args": ["device", "monitor", "-b", "115200", "--filter", "log2file"],
+            "options": { "cwd": "${workspaceFolder}" },
+            "isBackground": true,
+            "problemMatcher": []
+        },
+        {
+            "label": "Painel web (abre o navegador)",
+            "type": "shell",
+            "command": "powershell",
+            "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}\\painel.ps1"],
+            "options": { "cwd": "${workspaceFolder}" },
+            "isBackground": true,
+            "problemMatcher": []
+        }
+    ]
+}

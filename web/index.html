@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bancada · Painel do motor</title>
+<link rel="stylesheet" href="estilo.css?v=7">
+</head>
+<body>
+<header><div class="bar"><strong>Bancada <i>/</i> Motor–gerador</strong><nav><b>Painel</b><a href="apresentacao.html">Apresentação</a><a href="ligacoes.html">Guia de ligação</a></nav></div></header>
+<main>
+<section class="heading">
+  <div><h1>Painel da bancada</h1><p id="source">Conecte o Uno ou abra um registro salvo.</p></div>
+  <div class="actions">
+    <span id="modoOp" class="pill" hidden></span>
+    <span id="estado" class="pill">Desconectado</span>
+    <button class="primary" id="conectar">Conectar ao Uno</button>
+    <button id="desconectar" hidden>Desconectar</button>
+  </div>
+</section>
+<p id="notice" role="status" aria-live="polite"></p>
+<p id="avisoFw" class="alerta-faixa" hidden>A placa não respondeu no protocolo novo. Grave o firmware desta pasta (<code>painel.bat --upload</code> ou PlatformIO → Upload) para usar o controle direto de RPM, o PARAR e o carregamento de modelos.</p>
+
+<section class="grade">
+  <!-- CONTROLE DE VELOCIDADE -->
+  <article class="cartao controle">
+    <div class="cartao-cab"><h2>Velocidade</h2><span id="faseTag" class="tag">Desconectado</span></div>
+    <div class="leituras" aria-label="Leituras ao vivo">
+      <div class="leitura-media"><span>Média (1 s)</span><strong id="speed">—</strong><small id="speedAux">atual — RPM</small></div>
+      <div><span>Referência</span><strong id="target">—</strong><small>RPM</small></div>
+      <div><span>Erro</span><strong id="erro">—</strong><small>RPM (ref − média)</small></div>
+      <div><span>Comando PWM</span><strong id="duty">—</strong><small>%</small></div>
+    </div>
+
+    <div class="regulagem">
+      <label for="sliderRpm" class="rotulo">RPM desejada</label>
+      <input type="range" id="sliderRpm" min="0" max="100" step="1" value="50" aria-describedby="controleMsg">
+      <div class="faixa-rotulos"><span id="faixaMin">—</span><span>faixa medida no ensaio D</span><span id="faixaMax">—</span></div>
+      <div class="ajuste">
+        <button type="button" data-delta="-10" title="−10 RPM">−10</button>
+        <button type="button" data-delta="-1" title="−1 RPM">−1</button>
+        <span class="valor"><input id="rpmDesejada" type="number" inputmode="decimal" step="1" aria-label="RPM desejada"><em>RPM</em></span>
+        <button type="button" data-delta="1" title="+1 RPM">+1</button>
+        <button type="button" data-delta="10" title="+10 RPM">+10</button>
+      </div>
+      <div class="presets" id="presets" aria-label="Atalhos de RPM"></div>
+      <label class="check"><input type="checkbox" id="aplicarAuto" checked> Aplicar automaticamente durante a regulação</label>
+    </div>
+
+    <div class="acoes-controle">
+      <button id="btnIniciar" class="primary grande" disabled>▶ Iniciar regulação</button>
+      <button id="btnInicial" title="Volta à RPM inicial (comando R)" disabled>↺ RPM inicial</button>
+      <button id="btnFavorito" title="Guarda esta RPM como atalho do modelo atual" disabled>☆ Favoritar</button>
+    </div>
+    <p id="controleMsg" class="msg"></p>
+    <div class="sessao"><div class="barra"><i id="sessaoBarra"></i></div><span id="sessaoTexto"></span></div>
+    <button id="btnParar" class="parar" disabled title="Zera o PWM na hora (tecla Esc)">■ PARAR <small>Esc</small></button>
+  </article>
+
+  <!-- MODELO DA PLANTA -->
+  <article class="cartao modelo">
+    <div class="cartao-cab"><h2>Modelo da planta</h2><span id="modeloOrigem" class="tag">placa desconectada</span></div>
+    <p id="modeloVazio" class="msg">Conecte o Uno para ler o modelo gravado na placa.</p>
+    <div id="modeloInfo" hidden>
+      <p class="nome-modelo" id="modeloNome"></p>
+      <p class="ft" id="modeloFT"></p>
+      <div class="ft ft-z" id="modeloFTZ"></div>
+      <dl id="modeloDl"></dl>
+    </div>
+    <div class="botoes">
+      <button id="salvarBiblioteca" disabled>Salvar na biblioteca</button>
+      <button id="exportarModelo" disabled>Exportar JSON</button>
+      <button id="importarModelo">Importar JSON</button>
+      <input id="fileModelo" type="file" accept=".json,application/json" multiple hidden>
+    </div>
+    <details id="sintoniaBox" hidden>
+      <summary>Sintonia do PI</summary>
+      <div class="sintonias">
+        <label><input type="radio" name="sintonia" value="conservadora"> Conservadora</label>
+        <label><input type="radio" name="sintonia" value="padrao" checked> Padrão (SIMC)</label>
+        <label><input type="radio" name="sintonia" value="rapida"> Rápida</label>
+      </div>
+      <p id="sintoniaDica" class="msg"></p>
+      <p id="sintoniaPrevia" class="mono"></p>
+      <button id="aplicarSintonia" disabled>Enviar ao Uno com esta sintonia</button>
+    </details>
+    <h3>Biblioteca de modelos <small>(salva neste navegador)</small></h3>
+    <p id="bibliotecaVazia" class="msg">Nenhum modelo salvo. Ao aprovar um ensaio D o modelo entra aqui sozinho; também é possível importar arquivos JSON.</p>
+    <ul id="biblioteca" class="biblioteca"></ul>
+    <label class="check"><input type="checkbox" id="autoBaixar" checked> Baixar o JSON automaticamente quando o ensaio D for aprovado</label>
+  </article>
+</section>
+
+<!-- GRÁFICO -->
+<section class="cartao plot">
+  <div class="plothead">
+    <h2>Velocidade do eixo</h2>
+    <div class="plotctl">
+      <small class="legenda"><i class="key"></i>Medida <i class="key dash"></i>Referência</small>
+      <label class="check"><input type="checkbox" id="mostrarPwm" checked><i class="key pwm"></i>PWM</label>
+      <select id="janela" aria-label="Janela de tempo">
+        <option value="0">Tudo</option><option value="120">2 min</option><option value="60">60 s</option>
+        <option value="30" selected>30 s</option><option value="10">10 s</option>
+      </select>
+      <select id="sessions" disabled aria-label="Sessão"><option>Sem registro</option></select>
+    </div>
+  </div>
+  <p class="fase-linha"><span id="phase">Aguardando dados</span> · <span>tempo da sessão <b id="time">—</b> s</span></p>
+  <canvas id="chart" aria-label="Velocidade medida, referência e PWM pelo tempo"></canvas>
+  <div id="empty">Os traços aparecem ao receber amostras. <button class="text" id="demo">Ver demonstração</button></div>
+</section>
+
+<!-- IDENTIFICAÇÃO NO DOMÍNIO Z -->
+<section class="cartao dominio-z" id="secaoZ">
+  <div class="cartao-cab">
+    <h2>Identificação no Domínio Z · <span class="m-inline"><var>G</var>(<var>z</var>)</span> (1ª, 2ª e 3ª ordem)</h2>
+    <span id="zFonteTag" class="tag">Sem análise</span>
+  </div>
+  <p class="msg">Estima a função de transferência discreta <span class="m-inline"><var>G</var>(<var>z</var>)</span> (1, 2 ou 3 polos, com comparação automática pelo critério BIC), mapa de polos e zeros no plano Z e controlador PI digital <span class="m-inline"><var>C</var>(<var>z</var>)</span> a partir da sessão atual, de planilhas CSV/log (20.000+ amostras) ou de sinais sintéticos.</p>
+
+  <div class="z-controles">
+    <label>Ordem (polos)
+      <select id="zOrdem">
+        <option value="auto" selected>Automático (1, 2 e 3 polos)</option>
+        <option value="1">1 polo (1ª ordem)</option>
+        <option value="2">2 polos (2ª ordem)</option>
+        <option value="3">3 polos (3ª ordem)</option>
+      </select>
+    </label>
+    <label><span>Zeros (<span class="m-inline"><var>n</var><sub>b</sub></span>)</span>
+      <select id="zNb">
+        <option value="igual" selected>= polos</option>
+        <option value="1">1 zero</option>
+      </select>
+    </label>
+    <label><span>Amostragem <span class="m-inline"><var>T</var><sub>s</sub></span></span>
+      <select id="zTs">
+        <option value="auto" selected>Automático</option>
+        <option value="nativo">0,02 s (nativo)</option>
+        <option value="0.10">0,10 s</option>
+        <option value="0.20">0,20 s</option>
+        <option value="0.50">0,50 s</option>
+      </select>
+    </label>
+    <label>Pré-filtro
+      <select id="zPreFiltro">
+        <option value="auto" selected>Automático</option>
+        <option value="nenhum">Nenhum</option>
+        <option value="mediana5">Mediana 5</option>
+        <option value="sem_zeros">Remover quedas 0 RPM</option>
+      </select>
+    </label>
+    <label><span>Atraso <span class="m-inline"><var>n</var><sub>k</sub></span></span>
+      <span class="z-nk-par">
+        <select id="zNkModo">
+          <option value="auto" selected>Automático</option>
+          <option value="manual">Fixo</option>
+        </select>
+        <input id="zNk" type="number" min="1" max="50" step="1" value="1" aria-label="Atraso nk em amostras" hidden>
+      </span>
+    </label>
+  </div>
+
+  <div class="botoes z-acoes">
+    <button id="zBtnSessao" class="primary">Identificar G(z) da sessão</button>
+    <button id="zBtnCsv">Carregar planilha / CSV (20k+ dados)</button>
+    <input id="zFileCsv" type="file" accept=".csv,.log,.txt,.tsv" hidden>
+    <span class="z-demo-grupo">
+      <select id="zDemoOrdem" aria-label="Ordem do sinal sintético de demonstração">
+        <option value="1">1ª ordem</option>
+        <option value="2" selected>2ª ordem</option>
+        <option value="3">3ª ordem</option>
+      </select>
+      <button id="zBtnDemo">Demonstrar</button>
+    </span>
+    <button id="zBtnExportar" disabled>Exportar JSON G(z)</button>
+    <button id="zBtnEnviarPi" disabled>Enviar PI ao Uno</button>
+  </div>
+
+  <p id="zStatus" class="msg">Use <b>Identificar G(z) da sessão</b>, carregue uma planilha CSV/log ou clique em <b>Demonstrar</b>.</p>
+  <p id="zAviso" class="z-aviso" hidden></p>
+
+  <div id="zResultado" hidden>
+    <div id="zTabelaWrap" class="z-tabela-wrap">
+      <table class="z-tabela" aria-label="Comparação de ordens no Domínio Z">
+        <thead>
+          <tr><th>Ordem</th><th>Polos</th><th>Ganho DC</th><th>FIT (%)</th><th>RMSE</th><th>BIC</th><th>Estável</th></tr>
+        </thead>
+        <tbody id="zTabelaCorpo"></tbody>
+      </table>
+    </div>
+
+    <div class="z-formulas">
+      <div class="z-formula-linha"><span><b class="m-inline"><var>G</var>(<var>z</var>)</b> em <span class="m-inline"><var>z</var><sup>−1</sup></span></span><code id="zGzInv" class="ft"></code></div>
+      <div class="z-formula-linha"><span><b class="m-inline"><var>G</var>(<var>z</var>)</b> em <span class="m-inline"><var>z</var></span></span><code id="zGzPos" class="ft"></code></div>
+      <div class="z-formula-linha"><span>Equação a diferenças</span><code id="zEqDiff" class="ft"></code></div>
+      <div class="z-formula-linha"><span>PI digital <b class="m-inline"><var>C</var>(<var>z</var>)</b></span><code id="zPiCz" class="ft"></code></div>
+      <div class="z-detalhes">
+        <div><h4>Polos no plano Z</h4><ul id="zPolosLista" class="z-lista"></ul></div>
+        <div><h4>Zeros no plano Z</h4><ul id="zZerosLista" class="z-lista"></ul></div>
+        <div><h4>Métricas e PI equivalente</h4><dl id="zMetricasDl"></dl></div>
+      </div>
+    </div>
+
+    <div class="z-graficos">
+      <div class="z-painel-canvas">
+        <div class="z-canvas-cab">
+          <h3>Curva experimental vs Modelo G(z) simulado</h3>
+          <small class="legenda"><i class="key"></i>Experimental <i class="key z-sim"></i>Modelo G(z)</small>
+        </div>
+        <canvas id="zCanvasCurva" aria-label="Curva experimental comparada ao modelo G(z) simulado"></canvas>
+      </div>
+      <div class="z-painel-canvas">
+        <div class="z-canvas-cab">
+          <h3>Mapa de Polos e Zeros no Plano Z</h3>
+          <small class="legenda"><b class="z-leg-p">×</b>Polos <b class="z-leg-z">○</b>Zeros · |z| = 1</small>
+        </div>
+        <canvas id="zCanvasPlanoZ" aria-label="Mapa de polos e zeros no plano Z com círculo unitário"></canvas>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="grade">
+  <!-- ENSAIO D -->
+  <article class="cartao">
+    <div class="cartao-cab"><h2>Identificação (ensaio D)</h2></div>
+    <p class="msg">Aplica <span id="dDescPatamares">patamares de PWM</span> entre base e base + degrau, ajusta <span class="m-eq m-inline-eq"><span class="m-lhs"><var>G</var>(<var>s</var>)<span class="m-op">=</span></span><span class="m-frac"><span class="m-sr">(</span><span class="m-num"><var>K</var><span class="m-dot">·</span><var>e</var><sup>−<var>L</var><var>s</var></sup></span><span class="m-sr">) / (</span><span class="m-den"><var>τ</var><var>s</var><span class="m-op">+</span>1</span><span class="m-sr">)</span></span></span>, valida o modelo e calcula o PI. O resultado fica na EEPROM do Uno e vira um arquivo JSON reutilizável.</p>
+    <ol id="etapas" class="etapas">
+      <li>Base inicial</li><li>Degrau — ajuste do modelo</li><li>Primeiro retorno</li><li>Meio degrau</li>
+      <li>Retorno do meio degrau</li><li>Repetição do degrau</li><li>Retorno final</li>
+    </ol>
+    <p id="dInfo" class="mono"></p>
+    <button id="cmdD" disabled>Iniciar ensaio D</button>
+  </article>
+
+  <!-- EVENTOS E REGISTROS -->
+  <article class="cartao">
+    <div class="cartao-cab"><h2>Eventos</h2></div>
+    <p id="quality" class="msg">Nenhuma amostra recebida.</p>
+    <ul id="events" class="eventos"></ul>
+    <div class="botoes">
+      <button id="gravarRegistro" disabled title="Grava tudo o que chegar pela serial num arquivo">Gravar registro em arquivo…</button>
+      <button id="baixarRegistro" disabled>Baixar registro</button>
+      <button id="open">Abrir registro</button>
+      <button id="follow">Acompanhar arquivo</button>
+      <input id="file" type="file" accept=".csv,.log,.txt" hidden>
+    </div>
+  </article>
+</section>
+
+<details class="cartao ajuda">
+  <summary>Como usar · comandos da placa</summary>
+  <ol>
+    <li><b>Conectar ao Uno</b> (Chrome ou Edge, página aberta por <code>painel.bat</code>). Conectar reinicia a placa; o modelo salvo na EEPROM volta sozinho.</li>
+    <li>Sem modelo? Rode o <b>ensaio D</b> ou escolha um modelo da biblioteca e clique em <b>Enviar ao Uno</b>.</li>
+    <li>Escolha a RPM no controle deslizante, nos botões ±1/±10 ou nos atalhos e clique em <b>Iniciar regulação</b>. Durante a regulação, cada ajuste é aplicado na hora.</li>
+    <li><b>PARAR</b> (ou a tecla <kbd>Esc</kbd>) zera o PWM imediatamente. A sessão também termina sozinha no prazo configurado.</li>
+  </ol>
+  <table>
+    <thead><tr><th>Linha enviada</th><th>Efeito no Uno</th></tr></thead>
+    <tbody>
+      <tr><td><code>D</code></td><td>Ensaio de identificação (só em repouso).</td></tr>
+      <tr><td><code>T250</code></td><td>Referência direta de 250 RPM. Em repouso, inicia a regulação. Valores fora da faixa são limitados.</td></tr>
+      <tr><td><code>+</code> / <code>-</code></td><td>Soma / subtrai o passo configurado (<code>setpointStepRpm</code>).</td></tr>
+      <tr><td><code>R</code></td><td>Volta à RPM inicial.</td></tr>
+      <tr><td><code>S</code></td><td>PARAR. Durante o ensaio D, cancela o ensaio.</td></tr>
+      <tr><td><code>?</code></td><td>Mostra configuração, modelo e estado.</td></tr>
+      <tr><td><code>M…</code></td><td>Carrega um modelo (o painel monta essa linha a partir do JSON).</td></tr>
+    </tbody>
+  </table>
+</details>
+</main>
+<dialog id="dlgModelo">
+  <form method="dialog">
+    <h3 id="dlgTitulo">Nome do modelo</h3>
+    <label>Nome<input id="dlgNome" maxlength="80" placeholder="ex.: lâmpada apagada"></label>
+    <label>Descrição / condição do ensaio<textarea id="dlgDesc" rows="3" maxlength="300" placeholder="carga, rampa do inversor, observações…"></textarea></label>
+    <menu><button value="cancel" formnovalidate>Cancelar</button><button value="ok" class="primary">Salvar</button></menu>
+  </form>
+</dialog>
+<script src="equacoes.js?v=7"></script>
+<script src="monitor.js?v=7"></script>
+<script src="modelos.js?v=7"></script>
+<script src="controle.js?v=7"></script>
+<script src="identificacao_z.js?v=7"></script>
+<script src="painel_z.js?v=7"></script>
+<script src="serie.js?v=7"></script>
+</body>
+</html>

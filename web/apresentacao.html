@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Apresentação e Arquitetura · Bancada motor-gerador</title>
+<link rel="stylesheet" href="estilo.css?v=7">
+</head>
+<body>
+<header><div class="bar"><strong>Bancada <i>/</i> Motor–gerador</strong><nav><a href="index.html">Painel</a><b>Apresentação</b><a href="ligacoes.html">Guia de ligação</a></nav></div></header>
+<main class="manual">
+<h1>Apresentação técnica e explicação do código</h1>
+<p class="subtitulo">Síntese da arquitetura de hardware, firmware determinístico no Arduino Uno, modelagem matemática nos domínios <span class="m-inline"><var>s</var></span> e <span class="m-inline"><var>z</var></span> (1ª, 2ª e 3ª ordem) e projeto do controlador PI digital robusto a ruído.</p>
+
+<section>
+  <h2>1. Visão geral da bancada e resultado experimental</h2>
+  <p>O sistema controla a velocidade de um conjunto motor–gerador acionado por inversor de frequência, usando um Arduino Uno (ATmega328P a 16 MHz) em malha fechada a cada 20 ms (50 Hz) e uma estação web via Web Serial para supervisão, biblioteca JSON de modelos e identificação discreta multi-ordem.</p>
+  <div class="fluxo" aria-label="Cadeia de acionamento e medição">
+    <b>Uno D9 · PWM 2 kHz</b><i>→</i><b>Conversor 0–10 V</b><i>→</i><b>Inversor (0,5–1,5 V)</b><i>→</i><b>Motor–gerador + lâmpada</b><i>→</i><b>Encoder 1000 PPR (D2/D3)</b><i>→</i><b>Filtro F(z) + PI C(z)</b>
+  </div>
+  <div class="grade-resumo">
+    <div class="kpi"><span>Período de controle</span><strong>20 ms</strong><small>50 Hz determinístico (±4 ms máx.)</small></div>
+    <div class="kpi"><span>Resolução do PWM</span><strong>0,0125 %</strong><small>Timer1 modo 14 · ICR1 = 7999 (2 kHz)</small></div>
+    <div class="kpi"><span>Regulação medida</span><strong>72,8 ± 8,5 RPM</strong><small>Alvo 73 RPM · erro médio +0,2 RPM</small></div>
+    <div class="kpi"><span>Memória no Uno</span><strong>71,1% / 35,6%</strong><small>22.942 B Flash · 730 B RAM</small></div>
+  </div>
+</section>
+
+<section>
+  <h2>2. Arquitetura do código-fonte</h2>
+  <p>O controle em tempo real roda integralmente na placa; fechar o navegador não interrompe nem altera a malha. O painel web atua como interface de operação, registrador e ferramenta de análise em ponto flutuante de 64 bits.</p>
+  <table>
+    <thead><tr><th>Arquivo</th><th>Camada</th><th>Responsabilidade principal</th></tr></thead>
+    <tbody>
+      <tr><td><code>include/config.h</code></td><td>Firmware</td><td>Seleciona <code>MODO_OPERACAO</code> (1 = engrenagem íntegra, 2 = bypass com filtro anti-ruído), limites de PWM (<code>5%</code> a <code>15%</code>), PPR (<code>1000</code>), período (<code>20 ms</code>) e tolerâncias estatísticas.</td></tr>
+      <tr><td><code>include/model.h</code></td><td>Firmware</td><td>Estrutura <code>Trace</code> (200 bytes de RAM), ajuste de <span class="m-inline"><var>G</var>(<var>s</var>)</span> por cruzamentos de 28,3% e 63,2% (com reserva por área), discretização ZOH exata <code>toDiscreteZ()</code>, sintonia SIMC/Skogestad, validação <code>plausible()</code> e <code>PiController</code> com anti-windup.</td></tr>
+      <tr><td><code>include/controller.h</code></td><td>Firmware</td><td>Máquina de estados (<code>idle</code>, <code>base</code>, <code>up</code>, <code>back</code>, <code>control</code>), ensaio D (7 ou 3 etapas), conferência prévia de base, filtro IIR <span class="m-inline"><var>F</var>(<var>z</var>)</span>, limitador de rampa de PWM e guardas de segurança.</td></tr>
+      <tr><td><code>src/main.cpp</code></td><td>Firmware</td><td>Configuração de registradores do Timer1, interrupção externa <code>INT0</code> do encoder com leitura atômica, persistência na EEPROM com CRC-16-CCITT e protocolo serial não bloqueante (<code>D</code>, <code>T</code>, <code>+</code>, <code>-</code>, <code>R</code>, <code>S</code>, <code>?</code>, <code>M</code>).</td></tr>
+      <tr><td><code>tests/controller_test.cpp</code></td><td>Verificação</td><td>Suíte C++ executada no computador com o mesmo cabeçalho do firmware, simulando planta FOPDT, quantização do encoder, degrau de carga e falhas de supervisão nos Modos 1 e 2.</td></tr>
+      <tr><td><code>web/monitor.js</code> · <code>serie.js</code></td><td>Web</td><td>Conexão Web Serial a 115200 baud, decodificação de telemetria CSV e linhas <code># cfg</code> / <code># modelo</code> / <code># modelo_z</code>, média móvel de 1 s e gráfico temporal em Canvas.</td></tr>
+      <tr><td><code>web/modelos.js</code> · <code>controle.js</code></td><td>Web</td><td>Biblioteca local (<code>localStorage</code>), importação/exportação JSON v2/v3, recálculo de sintonia PI, controle deslizante travado na faixa certificada, favoritos e parada imediata (<code>Esc</code>).</td></tr>
+      <tr><td><code>web/identificacao_z.js</code> · <code>painel_z.js</code></td><td>Web</td><td>Identificação discreta <span class="m-inline"><var>G</var>(<var>z</var>)</span> de 1ª, 2ª e 3ª ordem (ARX + Steiglitz-McBride + Output-Error Levenberg-Marquardt), leitura de CSV com 20.000+ linhas, seleção por BIC e mapa de polos e zeros no plano Z.</td></tr>
+      <tr><td><code>web/equacoes.js</code></td><td>Web</td><td>Renderização tipográfica offline das funções de transferência, frações empilhadas, polinômios em <span class="m-inline"><var>z</var><sup>−1</sup></span> e <span class="m-inline"><var>z</var></span> e equações a diferenças.</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <h2>3. Modelagem contínua no ensaio D e discretização ZOH no Uno</h2>
+  <p>Durante o ensaio <code>D</code>, o Uno armazena 100 blocos médios em <code>uint16_t rpm[100]</code> (apenas 200 bytes de RAM). Os 20 blocos finais medem média, desvio-padrão (ruído) e deriva entre metades. Na etapa de subida (<code>5% → 15%</code> de PWM), o firmware interpola os instantes <span class="m-inline"><var>t</var><sub>28</sub></span> e <span class="m-inline"><var>t</var><sub>63</sub></span> em que a resposta atinge 28,35% e 63,21% da variação total (método de Smith):</p>
+  <div class="eq-bloco">
+    <span class="m-eq"><span class="m-lhs"><var>G</var>(<var>s</var>)<span class="m-op">=</span></span><span class="m-frac"><span class="m-sr">(</span><span class="m-num"><var>K</var><span class="m-dot">·</span><var>e</var><sup>−<var>L</var><var>s</var></sup></span><span class="m-sr">) / (</span><span class="m-den"><var>τ</var><var>s</var><span class="m-op">+</span>1</span><span class="m-sr">)</span></span></span>
+    <span class="m-eq"><span class="m-lhs"><var>K</var><span class="m-op">=</span></span><span class="m-frac"><span class="m-sr">(</span><span class="m-num"><var>y</var><sub>alto</sub><span class="m-op">−</span><var>y</var><sub>baixo</sub></span><span class="m-sr">) / (</span><span class="m-den">Δ<var>u</var></span><span class="m-sr">)</span></span></span>
+    <span class="m-eq"><span class="m-lhs"><var>τ</var><span class="m-op">=</span>1,5(<var>t</var><sub>63</sub><span class="m-op">−</span><var>t</var><sub>28</sub>)</span></span>
+    <span class="m-eq"><span class="m-lhs"><var>L</var><span class="m-op">=</span>máx(0, <var>t</var><sub>63</sub><span class="m-op">−</span><var>τ</var>)</span></span>
+  </div>
+  <p>Em seguida, <code>Model::toDiscreteZ()</code> calcula no próprio microcontrolador o equivalente exato no domínio Z com segurador de ordem zero (ZOH) para <span class="m-inline"><var>T</var><sub>s</sub> = 0,02 s</span> e o publica na serial em <code># modelo_z</code>:</p>
+  <div class="eq-bloco">
+    <span class="m-eq"><span class="m-lhs"><var>G</var>(<var>z</var>)<span class="m-op">=</span></span><span class="m-frac"><span class="m-sr">(</span><span class="m-num"><var>b</var><sub>1</sub><span class="m-dot">·</span><var>z</var><sup>−<var>n</var><sub>k</sub></sup></span><span class="m-sr">) / (</span><span class="m-den">1<span class="m-op">+</span><var>a</var><sub>1</sub><span class="m-dot">·</span><var>z</var><sup>−1</sup></span><span class="m-sr">)</span></span></span>
+    <span class="m-eq"><span class="m-lhs"><var>a</var><sub>1</sub><span class="m-op">=</span>−<var>e</var><sup>−<var>T</var><sub>s</sub>/<var>τ</var></sup></span></span>
+    <span class="m-eq"><span class="m-lhs"><var>b</var><sub>1</sub><span class="m-op">=</span><var>K</var>(1<span class="m-op">+</span><var>a</var><sub>1</sub>)</span></span>
+    <span class="m-eq"><span class="m-lhs"><var>n</var><sub>k</sub><span class="m-op">=</span>round(<var>L</var>/<var>T</var><sub>s</sub>)<span class="m-op">+</span>1</span></span>
+  </div>
+</section>
+
+<section>
+  <h2>4. Identificação no Domínio Z com 1, 2 ou 3 polos (estilo MATLAB)</h2>
+  <p>Para atender à análise discreta de ordem superior sobre curvas experimentais ou planilhas longas (20.000+ amostras), o módulo <code>web/identificacao_z.js</code> ajusta modelos racionais gerais em relação ao ponto de operação <span class="m-inline">(<var>u</var><sub>0</sub>, <var>y</var><sub>0</sub>)</span>:</p>
+  <div class="eq-bloco">
+    <span class="m-eq"><span class="m-lhs"><var>G</var>(<var>z</var>)<span class="m-op">=</span></span><span class="m-frac"><span class="m-sr">(</span><span class="m-num"><var>B</var>(<var>z</var><sup>−1</sup>)</span><span class="m-sr">) / (</span><span class="m-den"><var>A</var>(<var>z</var><sup>−1</sup>)</span><span class="m-sr">)</span></span><span class="m-atraso"><span class="m-op">·</span><var>z</var><sup>−(<var>n</var><sub>k</sub>−1)</sup></span><span class="m-op">=</span><span class="m-frac"><span class="m-sr">(</span><span class="m-num"><var>b</var><sub>1</sub><var>z</var><sup>−1</sup><span class="m-op">+</span>⋯<span class="m-op">+</span><var>b</var><sub><var>n</var><sub>b</sub></sub><var>z</var><sup>−<var>n</var><sub>b</sub></sup></span><span class="m-sr">) / (</span><span class="m-den">1<span class="m-op">+</span><var>a</var><sub>1</sub><var>z</var><sup>−1</sup><span class="m-op">+</span>⋯<span class="m-op">+</span><var>a</var><sub><var>n</var><sub>a</sub></sub><var>z</var><sup>−<var>n</var><sub>a</sub></sup></span><span class="m-sr">)</span></span><span class="m-atraso"><span class="m-op">·</span><var>z</var><sup>−(<var>n</var><sub>k</sub>−1)</sup></span></span>
+  </div>
+  <ol>
+    <li><b>Decimação em blocos preservando o ganho DC:</b> quando há quedas espúrias a 0 RPM pela engrenagem, agrupar amostras por média temporal reduz a variância sem inflar artificialmente a RPM média real vista pelo controlador da placa.</li>
+    <li><b>Semente ARX + estabilização de polos:</b> resolve mínimos quadrados lineares por eliminação de Gauss com pivoteamento parcial; caso algum polo caia fora do círculo unitário (<span class="m-inline">|<var>p</var><sub>i</sub>| ≥ 1</span>), reflete a raiz para <span class="m-inline">1/|<var>p</var><sub>i</sub>|</span> e recalcula <span class="m-inline"><var>B</var>(<var>z</var><sup>−1</sup>)</span>.</li>
+    <li><b>Refinamento Steiglitz-McBride e Output-Error (Levenberg-Marquardt):</b> o ARX puro sofre viés quando o ruído de medição é alto porque pondera o erro por <span class="m-inline"><var>A</var>(<var>z</var><sup>−1</sup>)</span>. O refinamento Output-Error minimiza diretamente o erro de simulação livre <span class="m-inline">∑(<var>y</var>[<var>k</var>] − <var>ŷ</var>[<var>k</var>])<sup>2</sup></span> com gradientes filtrados por <span class="m-inline">1/<var>A</var>(<var>z</var><sup>−1</sup>)</span>, recuperando os polos reais de sistemas de 1ª, 2ª (subamortecidos) e 3ª ordem.</li>
+    <li><b>Raízes exatas e seleção de ordem por BIC:</b> extrai polos por fórmula fechada (1º grau, Bhaskara numericamente estável no 2º grau e Cardano + Newton no 3º grau), converte pares complexos para frequência natural <span class="m-inline"><var>ω</var><sub>n</sub></span> e amortecimento <span class="m-inline"><var>ζ</var></span> via <span class="m-inline"><var>s</var> = ln(<var>p</var>)/<var>T</var><sub>s</sub></span>, e compara 1, 2 e 3 polos pelo critério de informação bayesiano (<span class="m-inline">BIC = <var>N</var> ln(MSE) + (<var>n</var><sub>a</sub>+<var>n</var><sub>b</sub>) ln(<var>N</var>)</span>).</li>
+  </ol>
+</section>
+
+<section>
+  <h2>5. Controlador PI digital, filtro anti-ruído e por que não usar derivativo (Kd = 0)</h2>
+  <p>O controlador discreto implementado em <code>PiController::update()</code> corresponde à discretização por Euler regressivo com saturação dinâmica do integrador (anti-windup posicional em <code>[base, base + step]</code>) e transferência sem salto (<code>pi.track()</code>):</p>
+  <div class="eq-bloco">
+    <span class="m-eq"><span class="m-lhs"><var>C</var>(<var>z</var>)<span class="m-op">=</span></span><span class="m-frac"><span class="m-sr">(</span><span class="m-num"><var>q</var><sub>0</sub><span class="m-op">+</span><var>q</var><sub>1</sub><span class="m-dot">·</span><var>z</var><sup>−1</sup></span><span class="m-sr">) / (</span><span class="m-den">1<span class="m-op">−</span><var>z</var><sup>−1</sup></span><span class="m-sr">)</span></span></span>
+    <span class="m-eq"><span class="m-lhs"><var>q</var><sub>0</sub><span class="m-op">=</span><var>K</var><sub>p</sub><span class="m-op">+</span><var>K</var><sub>i</sub><var>T</var><sub>s</sub></span></span>
+    <span class="m-eq"><span class="m-lhs"><var>q</var><sub>1</sub><span class="m-op">=</span>−<var>K</var><sub>p</sub></span></span>
+    <span class="m-eq"><span class="m-lhs"><var>F</var>(<var>z</var>)<span class="m-op">=</span></span><span class="m-frac"><span class="m-sr">(</span><span class="m-num"><var>α</var></span><span class="m-sr">) / (</span><span class="m-den">1<span class="m-op">−</span>(1<span class="m-op">−</span><var>α</var>)<var>z</var><sup>−1</sup></span><span class="m-sr">)</span></span></span>
+  </div>
+  <p><b>Por que PI e não PID?</b> Com encoder de 1.000 PPR amostrado a 20 ms, cada pulso representa 3 RPM. Qualquer oscilação de 1 pulso ou falha mecânica de dente gera variações instantâneas de centenas de RPM/s; um termo derivativo multiplicaria esse ruído por <span class="m-inline">1/<var>T</var><sub>s</sub> = 50 Hz</span>, saturando o PWM entre 5% e 15%. Como a dinâmica dominante do conjunto conversor + inversor + motor é de primeira ordem, a ação PI garante erro estacionário nulo sem amplificar ruído de alta frequência.</p>
+  <table>
+    <thead><tr><th>Recurso</th><th>Modo 1 (engrenagem nova)</th><th>Modo 2 (bypass · engrenagem danificada)</th></tr></thead>
+    <tbody>
+      <tr><td>Pulsos reversos do encoder</td><td>Encerram a sessão (<code>Result::reverse</code>)</td><td>Contabilizados em diagnóstico e ignorados na malha</td></tr>
+      <tr><td>Etapas do ensaio D</td><td>7 patamares (validação completa em 100% e 50%)</td><td>3 patamares rápidos (~60 s) + mediana de 3 blocos</td></tr>
+      <tr><td>Conferência prévia de base</td><td>10 s (média, deriva e ruído ≤ 10%)</td><td>6 s (tolerância de 50% da faixa medida)</td></tr>
+      <tr><td>Realimentação do PI</td><td>RPM instantânea direta (<span class="m-inline"><var>τ</var><sub>f</sub> = 0</span>)</td><td>Filtro IIR passa-baixas <span class="m-inline"><var>F</var>(<var>z</var>)</span> com <span class="m-inline"><var>τ</var><sub>f</sub> = 0,50 s</span></td></tr>
+      <tr><td>Sintonia e saída PWM</td><td>SIMC clássico (<span class="m-inline"><var>λ</var> = máx(<var>τ</var>, 3<var>L</var>)</span>), sem limite de rampa</td><td>SIMC + regra da metade de Skogestad (<span class="m-inline"><var>λ</var> ≥ 1,2 s</span>) e rampa de 15 %/s</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <h2>6. Perguntas frequentes na apresentação</h2>
+  <ul>
+    <li><b>O controle depende do computador conectado?</b> Não. Toda a malha de 20 ms, o filtro IIR, o PI e as proteções rodam no ATmega328P. O modelo aprovado fica salvo na EEPROM com CRC-16 e é recarregado automaticamente ao ligar.</li>
+    <li><b>Por que o limitador de rampa (15 %/s) não realimenta o anti-windup (<code>pi.track</code>)?</b> As falhas mecânicas da engrenagem são assimétricas (quedas rápidas para baixo). Se o integrador rastreasse o corte de rampa nesses pulsos, retificaria o erro e criaria viés estacionário (~4 RPM). Mantendo o anti-windup apenas nos limites físicos <code>[5%, 15%]</code>, o erro médio converge a zero.</li>
+    <li><b>Se alimentar o sistema com dados de 2ª ou 3ª ordem, ele identifica?</b> Sim. O módulo do Domínio Z ajusta simultaneamente <span class="m-inline"><var>n</var><sub>a</sub> = 1, 2, 3</span> polos via Output-Error, encontra polos reais e pares complexos conjugados (<span class="m-inline"><var>ζ</var>, <var>ω</var><sub>n</sub></span>) e aponta automaticamente a ordem correta pelo menor BIC.</li>
+  </ul>
+</section>
+</main>
+</body>
+</html>

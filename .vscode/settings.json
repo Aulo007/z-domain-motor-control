@@ -1,0 +1,10 @@
+{
+    "vscode-serial-monitor.lineEnding": "\n",
+    "vscode-serial-monitor.dataBits": 8,
+    "vscode-serial-monitor.stopBits": 1,
+    "vscode-serial-monitor.parity": "none",
+    "vscode-serial-monitor.customBaudRates": [
+        115200
+    ],
+    "platformio-ide.customPATH": "C:\\Users\\Administrator\\.platformio\\penv\\Scripts"
+}
