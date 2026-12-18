@@ -212,8 +212,11 @@ static void directTargetAndStopSuite() {
   direct.seconds(10);
   assert(std::fabs(direct.speed - other) < 2 && direct.ctrl.model.kp == dm.kp);
 
-  // Fora da faixa medida: corta no limite certificado.
-  assert(direct.ctrl.setTarget(1e6f, direct.now) == Result::ok && direct.ctrl.target == dm.high);
+  // Acima do limite: corta em maxTargetRpm() (igual a dm.high no Modo 1; estendido ate maxDuty no Modo 2).
+  assert(direct.ctrl.setTarget(1e6f, direct.now) == Result::ok &&
+         std::fabs(direct.ctrl.target - direct.ctrl.maxTargetRpm()) < 1e-4f);
+  if (MODO_OPERACAO == 1) assert(direct.ctrl.target == dm.high);
+  else assert(direct.ctrl.target > dm.high && direct.ctrl.target < demo.maxSpeed);
   assert(direct.ctrl.setTarget(-5, direct.now) == Result::ok && direct.ctrl.target == dm.low);
   assert(direct.ctrl.setTarget(NAN, direct.now) == Result::invalid && direct.ctrl.target == dm.low);
 
@@ -402,6 +405,54 @@ void damagedGearSuite() {
     std::fflush(stdout);
     assert(ppDuty < 2.5f);
     assert(std::fabs(meanRpm - ref) < 3.0f);
+  }
+
+  // Faixa estendida ate 50% PWM no Modo 2: o ensaio D permanece em 5%..15%, mas
+  // apos certificar permite regular velocidades maiores subindo o PWM ate 50% com rampa suave.
+  {
+    const Limits extLim{cfg::basePct, cfg::stepPct, cfg::maxPct, cfg::maxRpm, 0};
+    assert(extLim.maxDuty == 50.0f);
+    Controller c(extLim);
+    std::deque<float> hist(5, 0);
+    float speed = 0, rest = 0;
+    uint32_t now = 0;
+    auto tickExt = [&]() {
+      hist.push_back(c.duty);
+      const float target = hist.front() > 0 ? (40.0f + 3.0f * hist.front()) : 0.0f;
+      hist.pop_front();
+      const float prev = speed;
+      speed += (target - speed) * (1.0f - std::exp(-0.02f / 0.5f));
+      rest += ((prev + speed) * 0.5f) / 3.0f;
+      const uint16_t edges = static_cast<uint16_t>(fmaxf(0.0f, rest));
+      rest -= edges;
+      now += cfg::sampleUs;
+      return c.sample(now, cfg::sampleUs, edges, 0, edges * 3.0f);
+    };
+    assert(c.command('D', 0) == Result::ok);
+    Result r = Result::ok;
+    while (r == Result::ok) {
+      assert(c.duty <= extLim.base + extLim.step + 1e-4f);  // D nunca passa de 15%
+      r = tickExt();
+    }
+    assert(r == Result::finished && c.certified);
+    assert(c.maxControlDuty() == 50.0f && c.maxTargetRpm() > c.model.high + 100.0f);
+
+    // Pede 160 RPM (~40% PWM, acima dos ~85 RPM medidos a 15% PWM no ensaio D)
+    assert(c.setTarget(160.0f, now) == Result::ok && std::fabs(c.target - 160.0f) < 1e-3f);
+    r = Result::ok;
+    int guard = 0;
+    while (r == Result::ok && c.mode != Mode::control && guard++ < 1000) r = tickExt();
+    assert(r == Result::ok && c.mode == Mode::control);
+    for (int k = 0; k < 600; ++k) {
+      assert(tickExt() == Result::ok);
+      assert(c.duty >= extLim.base && c.duty <= 50.0f);
+    }
+    assert(c.duty > 35.0f && c.duty < 45.0f && std::fabs(speed - 160.0f) < 2.0f);
+
+    // Se pedir o teto de RPM, o PWM satura exatamente em 50% com anti-windup ativo
+    assert(c.setTarget(999.0f, now) == Result::ok);
+    for (int k = 0; k < 400; ++k) assert(tickExt() == Result::ok);
+    assert(std::fabs(c.duty - 50.0f) < 0.05f);
   }
 
   // Mesmo no modo 2, um motor travado/sem resposta no degrau continua reprovado.

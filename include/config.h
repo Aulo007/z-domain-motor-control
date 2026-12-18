@@ -23,13 +23,12 @@ constexpr uint8_t operationMode = MODO_OPERACAO;
 constexpr bool ignoreReverse = operationMode == 2;
 
 // Preencha com os limites reais autorizados antes de comandar o inversor.
-// Primeiro teste, faixa conservadora: o ensaio D e o PI so trabalham entre
-// base e base+step (0,5 V a 1,5 V na saida do conversor). Toda recusa do
-// firmware ou fim de ensaio deixa o duty em zero (Controller::stop).
-// ATENCAO: o modelo (arquivo JSON / EEPROM) so vale para esta base e este step.
+// O ensaio D trabalha sempre entre base e base+step (5% a 15% = 0,5 V a 1,5 V).
+// No Modo 1 o PI fica restrito a [base, base+step]; no Modo 2 o PI pode subir
+// ate maxPct (50% = 5,0 V) com rampa suave. Toda recusa ou fim de ensaio zera o PWM.
+// ATENCAO: o modelo (arquivo JSON / EEPROM) continua vinculado a esta base e este step.
 constexpr float basePct = 5;       // patamar de partida, 0,5 V no conversor
-constexpr float stepPct = 10;      // incremento em pontos percentuais (degrau maior = melhor sinal-ruido)
-constexpr float maxPct = 15;       // teto de validacao; o PI e clipado em [base, base+step]
+constexpr float stepPct = 10;      // incremento do ensaio D (5% -> 15%)
 constexpr float maxRpm = 600;      // eixo do encoder: guarda de sobrevelocidade
 constexpr float targetRpm = 0;     // RPM inicial e destino de R. Zero usa o meio da faixa medida.
 constexpr float setpointStepRpm = 5.0f;  // incremento dos comandos + e -
@@ -40,7 +39,8 @@ constexpr uint32_t sampleUs = 20000UL;
 
 #if MODO_OPERACAO == 1
 // Padrao de bancada (engrenagem nova): 7 patamares, janelas de 20 s que podem dobrar
-// duas vezes (40 s e 80 s) e conferencia de base de 10 s antes do controle.
+// duas vezes (40 s e 80 s), conferencia de base de 10 s e PI restrito a faixa ensaiada.
+constexpr float maxPct = 15;                 // teto igual a base + step no Modo 1
 constexpr uint8_t diagnosticStages = 7;
 constexpr uint8_t baseSamplesPerBin = 5;     // conferencia de base antes do controle (10 s)
 constexpr uint8_t diagnosticSamples = 10;
@@ -67,9 +67,10 @@ constexpr float pwmSlewPctPerS = 0.0f;       // modo normal: sem limite de rampa
 constexpr float minClosedLoopLambdaS = 0.0f; // modo normal: sintonia SIMC padrao
 constexpr uint32_t noMotionUs = 1000000UL;   // 1 s sem pulsos encerra a sessao
 #else
-// Engrenagem danificada (bypass): identificacao rapida em 3 patamares
-// (Base 20 s -> Degrau/Ajuste 20 s -> Retorno 20 s = ~60 s total) e
-// conferencia de base de 6 s antes do PI.
+// Engrenagem danificada (bypass): identificacao rapida em 3 patamares entre 5% e 15%
+// (Base 20 s -> Degrau/Ajuste 20 s -> Retorno 20 s = ~60 s total), conferencia de base
+// de 6 s e regulacao PI liberada ate maxPct (50% de PWM = 5,0 V) com rampa suave.
+constexpr float maxPct = 50;                 // teto de PWM na regulacao do Modo 2
 constexpr uint8_t diagnosticStages = 3;
 constexpr uint8_t baseSamplesPerBin = 3;     // conferencia de base antes do controle (6 s)
 constexpr uint8_t diagnosticSamples = 10;
@@ -97,6 +98,8 @@ constexpr float minClosedLoopLambdaS = 1.2f; // malha fechada suave: nao persegu
 constexpr uint32_t noMotionUs = 2000000UL;   // 2 s no modo 2: tolera escorregao pontual mantendo protecao real
 #endif
 
+static_assert(basePct > 0 && stepPct > 0 && basePct + stepPct <= maxPct && maxPct <= 100.0f,
+              "faixa de PWM invalida");
 static_assert(diagnosticStages >= 3 && diagnosticStages <= 7, "etapas D invalidas");
 static_assert(diagnosticSamples > 0 && diagnosticDoublings <= 3 &&
               (uint16_t(diagnosticSamples) << diagnosticDoublings) <= 250, "janela D invalida");

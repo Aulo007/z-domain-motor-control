@@ -12,8 +12,21 @@
   function limites() {
     const m = B.placa.modelo;
     if (!m) return null;
-    const lo = Math.ceil(m.low), hi = Math.floor(m.high);
-    return hi > lo ? { lo, hi } : { lo: m.low, hi: m.high };
+    const cfg = B.placa.cfg;
+    let teto = m.high;
+    let estendida = false;
+    if (cfg && cfg.modo_op === 2 && Number.isFinite(cfg.max) && Number.isFinite(cfg.base) &&
+        Number.isFinite(cfg.step) && cfg.max > cfg.base + cfg.step + 1e-3 && Number.isFinite(m.K) && m.K > 0) {
+      const extraDuty = cfg.max - (cfg.base + cfg.step);
+      const tetoSeg = Number.isFinite(cfg.maxrpm) && cfg.maxrpm > 1 ? cfg.maxrpm - 1 : Infinity;
+      teto = Math.max(m.high, Math.min(tetoSeg, m.high + 1.25 * m.K * extraDuty));
+      estendida = teto > m.high + 0.5;
+    }
+    const lo = Math.ceil(m.low), hi = Math.floor(teto);
+    const medidoHi = Math.max(lo, Math.floor(m.high));
+    return hi > lo
+      ? { lo, hi, medidoHi, estendida, maxPwm: cfg?.max ?? null }
+      : { lo: m.low, hi: teto, medidoHi: m.high, estendida, maxPwm: cfg?.max ?? null };
   }
   const clamp = v => { const l = limites(); return l ? Math.min(l.hi, Math.max(l.lo, v)) : v; };
 
@@ -82,10 +95,19 @@
     const l = limites();
     if (!l) return;
     const fav = B.modelos ? B.modelos.favoritos() : [];
-    const itens = [
-      ["Mín", l.lo], ["25%", l.lo + 0.25 * (l.hi - l.lo)], ["50%", (l.lo + l.hi) / 2],
-      ["75%", l.lo + 0.75 * (l.hi - l.lo)], ["Máx", l.hi]
-    ].map(([r, v]) => [r, Math.round(v), false]);
+    const itens = (l.estendida
+      ? [
+          ["Mín", l.lo],
+          ["Topo D", l.medidoHi],
+          ["50%", (l.lo + l.hi) / 2],
+          ["75%", l.lo + 0.75 * (l.hi - l.lo)],
+          ["Máx (" + num(l.maxPwm, 0) + "% PWM)", l.hi]
+        ]
+      : [
+          ["Mín", l.lo], ["25%", l.lo + 0.25 * (l.hi - l.lo)], ["50%", (l.lo + l.hi) / 2],
+          ["75%", l.lo + 0.75 * (l.hi - l.lo)], ["Máx", l.hi]
+        ]
+    ).map(([r, v]) => [r, Math.round(v), false]);
     for (const f of fav) if (f >= l.lo && f <= l.hi) itens.push(["★ " + f, f, true]);
     for (const [rotulo, v, favorito] of itens) {
       const b = document.createElement("button");
@@ -112,16 +134,25 @@
       slider.min = String(l.lo); slider.max = String(l.hi); slider.step = "1";
       el("faixaMin").textContent = num(l.lo, 0) + " RPM";
       el("faixaMax").textContent = num(l.hi, 0) + " RPM";
-      const chave = l.lo + "|" + l.hi;
+      const centro = el("faixaCentro");
+      if (centro) {
+        centro.textContent = l.estendida
+          ? "ensaio D até " + num(l.medidoHi, 0) + " RPM · liberada até " + num(l.maxPwm, 0) + "% PWM"
+          : "faixa medida no ensaio D";
+      }
+      const chave = l.lo + "|" + l.hi + "|" + l.medidoHi;
       if (chave !== chaveModelo || alvo === null) {
         chaveModelo = chave;
-        const inicial = cfg && cfg.alvo > 0 && cfg.alvo >= l.lo && cfg.alvo <= l.hi ? cfg.alvo : (l.lo + l.hi) / 2;
+        const meioMedido = (l.lo + (l.medidoHi || l.hi)) / 2;
+        const inicial = cfg && cfg.alvo > 0 && cfg.alvo >= l.lo && cfg.alvo <= l.hi ? cfg.alvo : meioMedido;
         alvo = Math.round(inicial);
         slider.value = String(alvo); el("rpmDesejada").value = String(alvo);
         renderPresets();
       }
     } else {
       el("faixaMin").textContent = "—"; el("faixaMax").textContent = "—";
+      const centro = el("faixaCentro");
+      if (centro) centro.textContent = "faixa medida no ensaio D";
     }
     const pct = l && alvo !== null ? (alvo - l.lo) / (l.hi - l.lo || 1) * 100 : 0;
     slider.style.setProperty("--p", pct + "%");
@@ -221,7 +252,9 @@
     const v = Number(String(entrada.value).replace(",", "."));
     if (!Number.isFinite(v) || entrada.value === "") { entrada.value = alvo ?? ""; return; }
     const l = limites();
-    if (l && (v < l.lo || v > l.hi)) B.notice("A referência fica limitada à faixa medida: " + l.lo + "–" + l.hi + " RPM.");
+    if (l && (v < l.lo || v > l.hi)) {
+      B.notice("A referência fica limitada a " + l.lo + "–" + l.hi + " RPM" + (l.estendida ? " (teto de " + num(l.maxPwm, 0) + "% PWM no Modo 2)." : " (faixa medida)."));
+    }
     definirAlvo(v);
     entrada.value = String(alvo);
   });
@@ -266,7 +299,7 @@
     const m = B.conexao.ativo ? B.placa.cfg?.modo_op : null;
     const tag = el("modoOp");
     tag.hidden = !m;
-    if (m === 2) { tag.textContent = "Modo 2 · bypass (engrenagem danificada)"; tag.className = "pill aviso"; tag.title = "Pulsos reversos ignorados, ensaio D rápido em 3 patamares (~1 min), base em 6 s e critérios afrouxados. Troque para 1 no config.h depois de instalar a engrenagem nova."; }
+    if (m === 2) { tag.textContent = "Modo 2 · bypass (PWM até " + num(B.placa.cfg?.max ?? 50, 0) + "%)"; tag.className = "pill aviso"; tag.title = "Pulsos reversos ignorados, ensaio D rápido em 3 patamares (5–15% PWM, ~1 min), base em 6 s e regulação PI liberada até " + num(B.placa.cfg?.max ?? 50, 0) + "% de PWM com rampa suave."; }
     else if (m === 1) { tag.textContent = "Modo 1 · normal"; tag.className = "pill ok"; tag.title = "Critérios padrão de bancada; pulso reverso encerra a sessão."; }
   }
   B.on("cfg", mostrarModo); B.on("conexao", mostrarModo);

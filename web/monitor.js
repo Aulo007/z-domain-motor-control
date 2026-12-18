@@ -360,7 +360,7 @@ $("demo").onclick = () => {
   window.Bancada.resetPlaca();
   reset("Demonstração · dados ilustrativos gerados no navegador");
   ingest(
-    "# cfg fw=2 base=5.00 step=10.00 max=15.00 maxrpm=600.0 alvo=0.0 passo=5.00 sessao_s=180 ppr=1000 amostra_ms=20 etapas=3 tau_f=0.50 modo_op=2\n" +
+    "# cfg fw=2 base=5.00 step=10.00 max=50.00 maxrpm=600.0 alvo=0.0 passo=5.00 sessao_s=180 ppr=1000 amostra_ms=20 etapas=3 tau_f=0.50 modo_op=2\n" +
     "# modelo origem=D low=150.00 high=350.00 K=20.00000 tau=0.6500 L=0.0800 kp=0.0258528 ki=0.0287253 es=0.0320 er=0.0410\n" +
     "# modelo_z Ts=0.0200 a1=-0.969699 b1=0.606027 nk=5 q0=0.0264273 q1=-0.0258528\n" +
     "# estado modo=5 modelo=1 alvo=250.0\n",

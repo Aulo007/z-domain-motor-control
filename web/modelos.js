@@ -396,7 +396,17 @@
       const dl = el("modeloDl"); dl.replaceChildren();
       const dt = (B.placa.cfg?.amostra_ms || 20) / 1000;
       const tipo = qualSintonia(m, dt);
-      linhaDl(dl, "Faixa de regulação", num(m.low, 1) + " – " + num(m.high, 1) + " RPM", "Faixa medida no ensaio D. O Uno nunca aceita referência fora dela.");
+      const cfgP = B.placa.cfg;
+      const pwmTeto = cfgP && cfgP.modo_op === 2 && Number.isFinite(cfgP.max) ? Math.max(cfgP.base + cfgP.step, cfgP.max) : (cfgP ? cfgP.base + cfgP.step : null);
+      const tetoEst = cfgP && cfgP.modo_op === 2 && pwmTeto > cfgP.base + cfgP.step + 1e-3 && m.K > 0
+        ? Math.min((cfgP.maxrpm || 600) - 1, m.high + 1.25 * m.K * (pwmTeto - (cfgP.base + cfgP.step)))
+        : null;
+      linhaDl(
+        dl,
+        "Faixa de regulação",
+        num(m.low, 1) + " – " + num(m.high, 1) + " RPM" + (tetoEst && tetoEst > m.high + 0.5 ? " (até ~" + num(Math.floor(tetoEst), 0) + " RPM)" : ""),
+        tetoEst ? "Medida em 5–15% no ensaio D e estendida até " + num(pwmTeto, 0) + "% de PWM no Modo 2." : "Faixa medida no ensaio D. O Uno nunca aceita referência fora dela."
+      );
       linhaDl(dl, "Ganho K", num(m.K, 4) + " RPM/%", "Quanto a RPM muda para cada ponto percentual de PWM.");
       linhaDl(dl, "Constante de tempo τ", num(m.tau, 3) + " s", "Tempo para chegar a 63% da variação final, depois do atraso.");
       linhaDl(dl, "Atraso L", num(m.L, 3) + " s", "Tempo morto entre o comando e o início da resposta.");
@@ -405,7 +415,13 @@
       linhaDl(dl, "Sintonia", tipo === "personalizada" ? "personalizada" : SINTONIAS[tipo].nome);
       if (B.placa.cfg?.tau_f > 0) linhaDl(dl, "Filtro digital do PI", "τf = " + num(B.placa.cfg.tau_f, 2) + " s", "Filtro IIR passa-baixas F(z) na realimentação (Modo 2) para evitar oscilação de PWM.");
       linhaDl(dl, "Erro na subida / retorno", (Number.isFinite(m.es) ? num(m.es * 100, 1) + "%" : "—") + " / " + (Number.isFinite(m.er) ? num(m.er * 100, 1) + "%" : "—"), "Erro RMS relativo à amplitude do degrau no ensaio D.");
-      if (B.placa.cfg) linhaDl(dl, "PWM usado", num(B.placa.cfg.base, 2) + " – " + num(B.placa.cfg.base + B.placa.cfg.step, 2) + " %");
+      if (B.placa.cfg) {
+        const c = B.placa.cfg;
+        const txtPwm = c.modo_op === 2 && c.max > c.base + c.step + 1e-3
+          ? "ensaio " + num(c.base, 0) + "–" + num(c.base + c.step, 0) + "% · controle até " + num(c.max, 0) + "%"
+          : num(c.base, 2) + " – " + num(c.base + c.step, 2) + " %";
+        linhaDl(dl, "PWM usado", txtPwm);
+      }
       renderPassoModelo(m, z, B.placa.cfg);
       atualizarSintonia();
     }
@@ -497,13 +513,14 @@
         "Kp = τ / [K·(λ + L)] = " + num(m.kp, 6) + "   |   Ki = Kp / mín(τ; 4(λ + L)) = " + num(m.ki, 6)
       );
     }
+    const tetoCtrl = cfg && cfg.modo_op === 2 && Number.isFinite(cfg.max) ? Math.max(base + step, cfg.max) : (base + step);
     addPasso(
       ol,
       "5. Controlador PI digital C(z) executado a cada 20 ms",
       "src/main.cpp:164–165 · include/model.h:196–200",
       "Equivalência direta entre PiController::update() e a função discreta por Euler regressivo:",
       "q0 = Kp + Ki·Ts = " + num(m.kp, 6) + " + " + num(m.ki, 6) + "·" + num(z.Ts, 3) + " = " + num(z.q0, 6) + "\n" +
-      "q1 = −Kp = " + num(z.q1, 6) + "   →   Δu[k] = q0·e[k] + q1·e[k−1]  (saturado em [" + num(base, 0) + "%, " + num(base + step, 0) + "%])"
+      "q1 = −Kp = " + num(z.q1, 6) + "   →   Δu[k] = q0·e[k] + q1·e[k−1]  (saturado em [" + num(base, 0) + "%, " + num(tetoCtrl, 0) + "%])"
     );
   }
 

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Bancada · Painel do motor</title>
-<link rel="stylesheet" href="estilo.css?v=11">
+<link rel="stylesheet" href="estilo.css?v=12">
 </head>
 <body>
 <header><div class="bar"><strong>Bancada <i>/</i> Motor–gerador</strong><nav><b>Painel</b><a href="apresentacao.html">Apresentação</a><a href="ligacoes.html">Guia de ligação</a></nav></div></header>
@@ -34,7 +34,7 @@
     <div class="regulagem">
       <label for="sliderRpm" class="rotulo">RPM desejada</label>
       <input type="range" id="sliderRpm" min="0" max="100" step="1" value="50" aria-describedby="controleMsg">
-      <div class="faixa-rotulos"><span id="faixaMin">—</span><span>faixa medida no ensaio D</span><span id="faixaMax">—</span></div>
+      <div class="faixa-rotulos"><span id="faixaMin">—</span><span id="faixaCentro">faixa medida no ensaio D</span><span id="faixaMax">—</span></div>
       <div class="ajuste">
         <button type="button" data-delta="-10" title="−10 RPM">−10</button>
         <button type="button" data-delta="-1" title="−1 RPM">−1</button>
@@ -288,12 +288,12 @@
     <menu><button value="cancel" formnovalidate>Cancelar</button><button value="ok" class="primary">Salvar</button></menu>
   </form>
 </dialog>
-<script src="equacoes.js?v=11"></script>
-<script src="monitor.js?v=11"></script>
-<script src="modelos.js?v=11"></script>
-<script src="controle.js?v=11"></script>
-<script src="identificacao_z.js?v=11"></script>
-<script src="painel_z.js?v=11"></script>
-<script src="serie.js?v=11"></script>
+<script src="equacoes.js?v=12"></script>
+<script src="monitor.js?v=12"></script>
+<script src="modelos.js?v=12"></script>
+<script src="controle.js?v=12"></script>
+<script src="identificacao_z.js?v=12"></script>
+<script src="painel_z.js?v=12"></script>
+<script src="serie.js?v=12"></script>
 </body>
 </html>

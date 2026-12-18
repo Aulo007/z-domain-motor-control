@@ -29,6 +29,20 @@ public:
   uint8_t windowSamples() const { return blockSamples; }
   bool certified = false;  // D aprovado, na RAM, ate invalidacao ou reset
 
+  // No Modo 1 o PI fica estritamente em [base, base+step]. No Modo 2 o ensaio D
+  // continua em [base, base+step], mas a regulacao pode ir ate lim.maxDuty (ex.: 50%).
+  float maxControlDuty() const {
+    return cfg::operationMode == 2 ? fmaxf(lim.base + lim.step, lim.maxDuty) : (lim.base + lim.step);
+  }
+  float maxTargetRpm() const {
+    if (cfg::operationMode != 2) return model.high;
+    const float extraDuty = fmaxf(0.0f, maxControlDuty() - (lim.base + lim.step));
+    if (extraDuty <= 0.0f || !(model.gain > 0.0f)) return model.high;
+    const float extrap = model.high + 1.25f * model.gain * extraDuty;
+    const float ceiling = lim.maxSpeed > 1.0f ? (lim.maxSpeed - 1.0f) : lim.maxSpeed;
+    return fmaxf(model.high, fminf(ceiling, extrap));
+  }
+
   Result command(char key, uint32_t now) {
     if (key == 'D') {
       if (mode != Mode::idle) return Result::busy;
@@ -46,7 +60,7 @@ public:
     if (mode == Mode::idle) {
       if (key != '+') return Result::ok;
       float initial = initialRpm();
-      if (initial < model.low || initial > model.high || initial >= lim.maxSpeed)
+      if (initial < model.low || initial > maxTargetRpm() || initial >= lim.maxSpeed)
         return Result::target;
       target = initial;
       stage = 0;
@@ -55,18 +69,18 @@ public:
       target = initialRpm();
     } else {
       const float change = key == '+' ? cfg::setpointStepRpm : -cfg::setpointStepRpm;
-      target = clip(target + change, model.low, model.high);
+      target = clip(target + change, model.low, maxTargetRpm());
     }
     return Result::ok;
   }
 
   // Referencia direta em RPM (comando T). Em repouso, com modelo valido, abre uma
-  // sessao de regulacao ja nessa referencia. A referencia sempre fica na faixa medida.
+  // sessao de regulacao ja nessa referencia. Limitada a [model.low, maxTargetRpm()].
   Result setTarget(float rpm, uint32_t now) {
     if (mode != Mode::idle && stage != 0) return Result::busy;
     if (!certified) return Result::needModel;
     if (!isfinite(rpm)) return Result::invalid;
-    const float wanted = clip(rpm, model.low, model.high);
+    const float wanted = clip(rpm, model.low, maxTargetRpm());
     if (mode == Mode::idle) {
       if (wanted >= lim.maxSpeed) return Result::target;
       target = wanted;
@@ -112,7 +126,7 @@ public:
       } else {
         filteredRpm = rpm;
       }
-      const float nextDuty = pi.update(target - filteredRpm, dt, model, lim.base, lim.base + lim.step);
+      const float nextDuty = pi.update(target - filteredRpm, dt, model, lim.base, maxControlDuty());
       if (cfg::pwmSlewPctPerS > 0) {
         // Limitador de rampa na saida: o anti-windup de posicao [base, base+step] permanece
         // dentro de pi.update(); chamar pi.track() no corte de rampa retificaria o pulso
