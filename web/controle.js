@@ -19,7 +19,7 @@
         Number.isFinite(cfg.step) && cfg.max > cfg.base + cfg.step + 1e-3 && Number.isFinite(m.K) && m.K > 0) {
       const extraDuty = cfg.max - (cfg.base + cfg.step);
       const tetoSeg = Number.isFinite(cfg.maxrpm) && cfg.maxrpm > 1 ? cfg.maxrpm - 1 : Infinity;
-      teto = Math.max(m.high, Math.min(tetoSeg, m.high + 1.25 * m.K * extraDuty));
+      teto = Math.max(m.high, Math.min(tetoSeg, m.high + 1.60 * m.K * extraDuty));
       estendida = teto > m.high + 0.5;
     }
     const lo = Math.ceil(m.low), hi = Math.floor(teto);
@@ -38,6 +38,7 @@
     const modo = B.placa.modo;
     if (running && session?.diagnostic) return "ensaioD";
     if (modo === 3 || modo === 4) return "ensaioD";
+    if ((running && last && last[1] === 6) || modo === 6) return "parando";
     if (running && last && last[1] === 5) return "regulando";
     if (running && last && last[1] === 2) return "base";
     if (modo === 5) return "regulando";
@@ -78,7 +79,7 @@
       if (!confirmouPartida && !confirm("O motor vai partir e o PI vai regular em " + alvo + " RPM.\n\nÁrea livre, proteções conferidas e parada física ao alcance?")) return;
       confirmouPartida = true;
       await enviarAlvo();
-    } else if (s === "regulando" || s === "base") {
+    } else if (s === "regulando" || s === "base" || s === "parando") {
       await enviarAlvo();
     }
   }
@@ -126,7 +127,7 @@
     const l = limites();
     const { last, session } = ultimo;
     const cfg = B.placa.cfg;
-    const ativo = s === "repouso" || s === "regulando" || s === "base";
+    const ativo = s === "repouso" || s === "regulando" || s === "base" || s === "parando";
 
     // Faixa e controle deslizante
     const slider = el("sliderRpm");
@@ -166,17 +167,29 @@
     const btn = el("btnIniciar");
     const ref = last && (last[1] === 5 || last[1] === 2) ? last[6] : null;
     if (s === "repouso") { btn.textContent = "▶ Iniciar regulação em " + num(alvo, 0) + " RPM"; btn.disabled = alvo === null; }
+    else if (s === "parando") { btn.textContent = "▶ Retomar em " + num(alvo, 0) + " RPM"; btn.disabled = alvo === null || !B.placa.modelo; }
     else if (s === "base") { btn.textContent = "Conferindo a base… alvo " + num(alvo, 0) + " RPM"; btn.disabled = ref !== null && Math.abs(ref - alvo) < 0.05; }
     else if (s === "regulando") { btn.textContent = ref !== null && Math.abs(ref - alvo) < 0.05 ? "Regulando em " + num(ref, 0) + " RPM" : "Aplicar " + num(alvo, 0) + " RPM"; btn.disabled = ref !== null && Math.abs(ref - alvo) < 0.05; }
     else { btn.textContent = "▶ Iniciar regulação"; btn.disabled = true; }
     el("btnInicial").disabled = s !== "regulando";
-    el("btnParar").disabled = !B.conexao.ativo;
+    const btnParar = el("btnParar");
+    btnParar.disabled = !B.conexao.ativo;
+    const rotuloParar = s === "parando" ? "■ CORTAR AGORA " : "■ PARAR ";
+    if (btnParar.dataset.rotulo !== rotuloParar) {
+      btnParar.dataset.rotulo = rotuloParar;
+      const sm = document.createElement("small");
+      sm.textContent = "Esc";
+      btnParar.replaceChildren(document.createTextNode(rotuloParar), sm);
+    }
+    btnParar.title = s === "parando"
+      ? "Zera o PWM imediatamente (2º clique / Esc)"
+      : "Desacelera o PWM suavemente até zero (2º Esc corta na hora)";
 
     // Etiqueta e mensagem
     const tags = {
       desconectado: ["Desconectado", ""], iniciando: ["Iniciando…", ""], semModelo: ["Sem modelo", "alerta"],
       firmwareAntigo: ["Firmware antigo", "alerta"], repouso: ["Em repouso", ""], base: ["Conferindo base", "aviso"],
-      regulando: ["Regulando", "ok"], ensaioD: ["Ensaio D", "aviso"]
+      regulando: ["Regulando", "ok"], parando: ["Desacelerando…", "aviso"], ensaioD: ["Ensaio D", "aviso"]
     };
     el("faseTag").textContent = tags[s][0]; el("faseTag").className = "tag " + tags[s][1];
     const baseSeg = cfg?.modo_op === 2 ? 6 : 10;
@@ -188,6 +201,7 @@
       repouso: "Escolha a RPM e clique em Iniciar. A placa confere a base por ~" + baseSeg + " s com PWM fixo e então fecha o PI.",
       base: "Conferência de base: PWM fixo enquanto a placa compara a RPM com o modelo. Depois o PI assume.",
       regulando: el("aplicarAuto").checked ? "Arraste o controle: a nova referência é aplicada ao soltar." : "Ajuste o valor e clique em Aplicar.",
+      parando: "Desacelerando o PWM em rampa suave até zero. Clique em CORTAR AGORA (ou Esc) para zerar imediatamente.",
       ensaioD: "Ensaio D em curso. Os comandos de velocidade voltam quando ele terminar. PARAR cancela o ensaio."
     };
     el("controleMsg").textContent = msgs[s];
@@ -299,7 +313,7 @@
     const m = B.conexao.ativo ? B.placa.cfg?.modo_op : null;
     const tag = el("modoOp");
     tag.hidden = !m;
-    if (m === 2) { tag.textContent = "Modo 2 · bypass (PWM até " + num(B.placa.cfg?.max ?? 50, 0) + "%)"; tag.className = "pill aviso"; tag.title = "Pulsos reversos ignorados, ensaio D rápido em 3 patamares (5–15% PWM, ~1 min), base em 6 s e regulação PI liberada até " + num(B.placa.cfg?.max ?? 50, 0) + "% de PWM com rampa suave."; }
+    if (m === 2) { tag.textContent = "Modo 2 · bypass (PWM até " + num(B.placa.cfg?.max ?? 90, 0) + "%)"; tag.className = "pill aviso"; tag.title = "Pulsos reversos ignorados, ensaio D rápido em 3 patamares (5–15% PWM, ~1 min), base em 6 s, regulação até " + num(B.placa.cfg?.max ?? 90, 0) + "% de PWM e parada suave em rampa."; }
     else if (m === 1) { tag.textContent = "Modo 1 · normal"; tag.className = "pill ok"; tag.title = "Critérios padrão de bancada; pulso reverso encerra a sessão."; }
   }
   B.on("cfg", mostrarModo); B.on("conexao", mostrarModo);

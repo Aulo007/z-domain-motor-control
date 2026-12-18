@@ -3,7 +3,7 @@
 #include "model.h"
 
 namespace bench {
-enum class Mode : uint8_t { idle = 0, base = 2, up, back, control };
+enum class Mode : uint8_t { idle = 0, base = 2, up, back, control, stopping };
 enum class Result : uint8_t {
   ok, finished, parameters, timing, overspeed, reverse, sensor, range, rise, back, target, unstable, validation, expired, baseChanged, needModel, busy, invalid, stopped
 };
@@ -30,7 +30,7 @@ public:
   bool certified = false;  // D aprovado, na RAM, ate invalidacao ou reset
 
   // No Modo 1 o PI fica estritamente em [base, base+step]. No Modo 2 o ensaio D
-  // continua em [base, base+step], mas a regulacao pode ir ate lim.maxDuty (ex.: 50%).
+  // continua em [base, base+step], mas a regulacao pode ir ate lim.maxDuty (ex.: 90%).
   float maxControlDuty() const {
     return cfg::operationMode == 2 ? fmaxf(lim.base + lim.step, lim.maxDuty) : (lim.base + lim.step);
   }
@@ -38,7 +38,7 @@ public:
     if (cfg::operationMode != 2) return model.high;
     const float extraDuty = fmaxf(0.0f, maxControlDuty() - (lim.base + lim.step));
     if (extraDuty <= 0.0f || !(model.gain > 0.0f)) return model.high;
-    const float extrap = model.high + 1.25f * model.gain * extraDuty;
+    const float extrap = model.high + 1.60f * model.gain * extraDuty;
     const float ceiling = lim.maxSpeed > 1.0f ? (lim.maxSpeed - 1.0f) : lim.maxSpeed;
     return fmaxf(model.high, fminf(ceiling, extrap));
   }
@@ -55,7 +55,7 @@ public:
       return Result::ok;
     }
     if (key != '+' && key != '-' && key != 'R') return Result::invalid;
-    if (mode != Mode::idle && stage != 0) return Result::busy;
+    if ((mode != Mode::idle && stage != 0) || mode == Mode::stopping) return Result::busy;
     if (!certified) return Result::needModel;
     if (mode == Mode::idle) {
       if (key != '+') return Result::ok;
@@ -86,15 +86,32 @@ public:
       target = wanted;
       stage = 0;
       enterBase(now, cfg::baseSamplesPerBin);
+    } else if (mode == Mode::stopping) {
+      // Se o operador pedir nova RPM durante a desaceleracao suave, retoma sem tranco.
+      target = wanted;
+      pi.track(duty, target - filteredRpm, model.kp);
+      mode = Mode::control;
     } else {
       target = wanted;
     }
     return Result::ok;
   }
 
-  // Parada pedida pelo operador (comando S). Zera o comando imediatamente.
-  // Na regulacao o modelo continua valido. Durante D, o ensaio incompleto nao
-  // certifica nada; quem chama decide se restaura o modelo anterior.
+  // Parada suave em rampa (1o comando S). Um 2o S durante a rampa chama abort() (corte imediato).
+  Result softStop() {
+    if (mode == Mode::idle) return Result::ok;
+    if (mode == Mode::stopping || duty <= 0.0f || cfg::stopSlewPctPerS <= 0.0f) return abort();
+    if (stage != 0) {
+      stage = 0;
+      certified = false;
+    }
+    mode = Mode::stopping;
+    target = 0;
+    stopOutcome = Result::stopped;
+    return Result::ok;
+  }
+
+  // Parada imediata (corte instantaneo para 0% PWM).
   Result abort() {
     if (mode == Mode::idle) return Result::ok;
     const bool duringD = stage != 0;
@@ -112,11 +129,39 @@ public:
     // O agendador mantem a grade de tempo absoluta. Interromper se perdeu um prazo.
     if (elapsed > cfg::sampleUs + 4000UL || elapsed < cfg::sampleUs - 4000UL) return end(Result::timing);
     if (!isfinite(rpm) || fabsf(rpm) > lim.maxSpeed) return end(Result::overspeed);
+
+    if (mode == Mode::stopping) {
+      const float dt = elapsed * 1e-6f;
+      if (cfg::filterTauS > 0) {
+        const float alpha = 1.0f - expf(-dt / cfg::filterTauS);
+        filteredRpm += alpha * (rpm - filteredRpm);
+      } else {
+        filteredRpm = rpm;
+      }
+      const float drop = cfg::stopSlewPctPerS * dt;
+      if (duty <= drop) {
+        const Result out = stopOutcome;
+        stop();
+        return out;
+      }
+      duty -= drop;
+      target = 0;
+      return Result::ok;
+    }
+
     if (reverse > 0) return end(Result::reverse);
     if (forward) lastEdge = now;
     if (now - lastEdge >= cfg::noMotionUs) return end(Result::sensor);
     if (stage && now - started >= cfg::diagnosticMaxUs) return end(Result::expired);
-    if (!stage && now - started >= cfg::sessionUs) return end(Result::finished);
+    if (!stage && now - started >= cfg::sessionUs) {
+      if (duty > 0.0f && cfg::stopSlewPctPerS > 0.0f) {
+        mode = Mode::stopping;
+        target = 0;
+        stopOutcome = Result::finished;
+        return Result::ok;
+      }
+      return end(Result::finished);
+    }
 
     if (mode == Mode::control) {
       const float dt = elapsed * 1e-6f;
@@ -183,6 +228,7 @@ private:
   uint32_t started = 0, lastEdge = 0;
   uint32_t totalEdges = 0, blockUs = 0;
   uint8_t samples = 0, index = 0, blockSamples = cfg::baseSamplesPerBin;
+  Result stopOutcome = Result::stopped;
 
   float initialRpm() const {
     return lim.target == 0 ? (model.low + model.high) * 0.5f : lim.target;

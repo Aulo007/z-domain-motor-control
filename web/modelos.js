@@ -399,7 +399,7 @@
       const cfgP = B.placa.cfg;
       const pwmTeto = cfgP && cfgP.modo_op === 2 && Number.isFinite(cfgP.max) ? Math.max(cfgP.base + cfgP.step, cfgP.max) : (cfgP ? cfgP.base + cfgP.step : null);
       const tetoEst = cfgP && cfgP.modo_op === 2 && pwmTeto > cfgP.base + cfgP.step + 1e-3 && m.K > 0
-        ? Math.min((cfgP.maxrpm || 600) - 1, m.high + 1.25 * m.K * (pwmTeto - (cfgP.base + cfgP.step)))
+        ? Math.min((cfgP.maxrpm || 1000) - 1, m.high + 1.60 * m.K * (pwmTeto - (cfgP.base + cfgP.step)))
         : null;
       linhaDl(
         dl,

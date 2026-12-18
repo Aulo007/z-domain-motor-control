@@ -407,11 +407,12 @@ void damagedGearSuite() {
     assert(std::fabs(meanRpm - ref) < 3.0f);
   }
 
-  // Faixa estendida ate 50% PWM no Modo 2: o ensaio D permanece em 5%..15%, mas
-  // apos certificar permite regular velocidades maiores subindo o PWM ate 50% com rampa suave.
+  // Faixa estendida ate 90% PWM no Modo 2 + parada suave em rampa (softStop):
+  // o ensaio D permanece em 5%..15%, mas apos certificar permite regular ate 90% PWM
+  // e parar suavemente a 20%/s (ou cortar na hora com um 2o softStop).
   {
     const Limits extLim{cfg::basePct, cfg::stepPct, cfg::maxPct, cfg::maxRpm, 0};
-    assert(extLim.maxDuty == 50.0f);
+    assert(extLim.maxDuty == 90.0f);
     Controller c(extLim);
     std::deque<float> hist(5, 0);
     float speed = 0, rest = 0;
@@ -435,24 +436,46 @@ void damagedGearSuite() {
       r = tickExt();
     }
     assert(r == Result::finished && c.certified);
-    assert(c.maxControlDuty() == 50.0f && c.maxTargetRpm() > c.model.high + 100.0f);
+    assert(c.maxControlDuty() == 90.0f && c.maxTargetRpm() > 300.0f);
 
-    // Pede 160 RPM (~40% PWM, acima dos ~85 RPM medidos a 15% PWM no ensaio D)
-    assert(c.setTarget(160.0f, now) == Result::ok && std::fabs(c.target - 160.0f) < 1e-3f);
+    // Pede 280 RPM (~80% PWM, muito acima dos ~85 RPM medidos a 15% PWM no ensaio D)
+    assert(c.setTarget(280.0f, now) == Result::ok && std::fabs(c.target - 280.0f) < 1e-3f);
     r = Result::ok;
     int guard = 0;
     while (r == Result::ok && c.mode != Mode::control && guard++ < 1000) r = tickExt();
     assert(r == Result::ok && c.mode == Mode::control);
-    for (int k = 0; k < 600; ++k) {
+    for (int k = 0; k < 700; ++k) {
       assert(tickExt() == Result::ok);
-      assert(c.duty >= extLim.base && c.duty <= 50.0f);
+      assert(c.duty >= extLim.base && c.duty <= 90.0f);
     }
-    assert(c.duty > 35.0f && c.duty < 45.0f && std::fabs(speed - 160.0f) < 2.0f);
+    assert(c.duty > 75.0f && c.duty < 85.0f && std::fabs(speed - 280.0f) < 2.5f);
 
-    // Se pedir o teto de RPM, o PWM satura exatamente em 50% com anti-windup ativo
+    // Se pedir o teto de RPM, o PWM satura exatamente em 90% com anti-windup ativo
     assert(c.setTarget(999.0f, now) == Result::ok);
     for (int k = 0; k < 400; ++k) assert(tickExt() == Result::ok);
-    assert(std::fabs(c.duty - 50.0f) < 0.05f);
+    assert(std::fabs(c.duty - 90.0f) < 0.05f);
+
+    // 1o softStop(): entra em Mode::stopping e desce o PWM gradualmente ate 0% sem perder o modelo
+    assert(c.softStop() == Result::ok && c.mode == Mode::stopping && c.duty > 89.0f);
+    unsigned rampTicks = 0;
+    float prevD = c.duty;
+    while ((r = tickExt()) == Result::ok) {
+      assert(c.mode == Mode::stopping && c.duty < prevD && c.duty > 0.0f);
+      prevD = c.duty;
+      ++rampTicks;
+    }
+    // 90% a 20%/s (0,4%/amostra) leva ~225 amostras (~4,5 s)
+    assert(r == Result::stopped && c.mode == Mode::idle && c.duty == 0.0f && c.certified);
+    assert(rampTicks >= 220 && rampTicks <= 230);
+
+    // 2o softStop() durante a rampa corta imediatamente para 0%
+    assert(c.setTarget(160.0f, now) == Result::ok);
+    while (c.mode != Mode::control) assert(tickExt() == Result::ok);
+    for (int k = 0; k < 200; ++k) assert(tickExt() == Result::ok);
+    assert(c.duty > 30.0f);
+    assert(c.softStop() == Result::ok && c.mode == Mode::stopping);
+    assert(tickExt() == Result::ok && c.duty > 20.0f);
+    assert(c.softStop() == Result::stopped && c.mode == Mode::idle && c.duty == 0.0f && c.certified);
   }
 
   // Mesmo no modo 2, um motor travado/sem resposta no degrau continua reprovado.

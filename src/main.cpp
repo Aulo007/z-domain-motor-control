@@ -322,15 +322,35 @@ void targetCommand(const char *text) {
 }
 
 void stopCommand() {
+  if (controller.mode == Mode::idle) {
+    writeDuty(0);
+    printState();
+    return;
+  }
+  if (controller.mode == Mode::stopping) {
+    controller.abort();
+    writeDuty(0);
+    Serial.println(F("# parado pelo operador (corte imediato)"));
+    printState();
+    return;
+  }
   const bool duringD = controller.identifying();
-  controller.abort();
-  writeDuty(0);
-  Serial.println(F("# parado pelo operador"));
+  const Result r = controller.softStop();
+  writeDuty(controller.duty);
   if (duringD) {
     Serial.println(F("# D cancelado; nenhum modelo novo"));
     if (restoreModel(false)) { Serial.println(F("# modelo anterior restaurado da EEPROM")); printModel(); }
   }
-  printState();
+  if (controller.mode == Mode::stopping) {
+    if (room(24)) Serial.println(F("# desacelerando..."));
+    if (room(38)) printState();
+    const uint32_t t = micros();
+    lastSample = t;
+    deadline = t + cfg::sampleUs;
+  } else {
+    report(r);
+    printState();
+  }
 }
 
 void statusCommand() {
