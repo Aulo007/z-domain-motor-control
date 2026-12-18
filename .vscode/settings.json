@@ -6,5 +6,8 @@
     "vscode-serial-monitor.customBaudRates": [
         115200
     ],
-    "platformio-ide.customPATH": "C:\\Users\\Administrator\\.platformio\\penv\\Scripts"
+    "platformio-ide.customPATH": "C:\\Users\\Administrator\\.platformio\\penv\\Scripts",
+    "terminal.integrated.env.windows": {
+        "Path": "C:\\Users\\Administrator\\.platformio\\penv\\Scripts;${env:Path}"
+    }
 }
