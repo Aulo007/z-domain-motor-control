@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Bancada · Painel do motor</title>
-<link rel="stylesheet" href="estilo.css?v=9">
+<link rel="stylesheet" href="estilo.css?v=11">
 </head>
 <body>
 <header><div class="bar"><strong>Bancada <i>/</i> Motor–gerador</strong><nav><b>Painel</b><a href="apresentacao.html">Apresentação</a><a href="ligacoes.html">Guia de ligação</a></nav></div></header>
@@ -72,6 +72,10 @@
       <button id="importarModelo">Importar JSON</button>
       <input id="fileModelo" type="file" accept=".json,application/json" multiple hidden>
     </div>
+    <details id="modeloPassoBox" class="passo-box" hidden>
+      <summary>Passo a passo do cálculo no Uno e linhas no código</summary>
+      <ol id="modeloPassoLista" class="passo-lista"></ol>
+    </details>
     <details id="sintoniaBox" hidden>
       <summary>Sintonia do PI</summary>
       <div class="sintonias">
@@ -173,6 +177,7 @@
       <button id="zBtnDemo">Demonstrar</button>
     </span>
     <button id="zBtnExportar" disabled>Exportar JSON G(z)</button>
+    <button id="zBtnBaixarCsv" disabled title="Baixa planilha CSV com t, PWM, RPM experimental e RPM simulada por G(z)">Baixar dados + curva (CSV)</button>
     <button id="zBtnEnviarPi" disabled>Enviar PI ao Uno</button>
   </div>
 
@@ -200,6 +205,11 @@
         <div><h4>Métricas e PI equivalente</h4><dl id="zMetricasDl"></dl></div>
       </div>
     </div>
+
+    <details id="zPassoBox" class="passo-box">
+      <summary>Passo a passo do cálculo de G(z) (com os valores deste ensaio e linhas no código)</summary>
+      <ol id="zPassoLista" class="passo-lista"></ol>
+    </details>
 
     <div class="z-graficos">
       <div class="z-painel-canvas">
@@ -278,12 +288,12 @@
     <menu><button value="cancel" formnovalidate>Cancelar</button><button value="ok" class="primary">Salvar</button></menu>
   </form>
 </dialog>
-<script src="equacoes.js?v=9"></script>
-<script src="monitor.js?v=9"></script>
-<script src="modelos.js?v=9"></script>
-<script src="controle.js?v=9"></script>
-<script src="identificacao_z.js?v=9"></script>
-<script src="painel_z.js?v=9"></script>
-<script src="serie.js?v=9"></script>
+<script src="equacoes.js?v=11"></script>
+<script src="monitor.js?v=11"></script>
+<script src="modelos.js?v=11"></script>
+<script src="controle.js?v=11"></script>
+<script src="identificacao_z.js?v=11"></script>
+<script src="painel_z.js?v=11"></script>
+<script src="serie.js?v=11"></script>
 </body>
 </html>

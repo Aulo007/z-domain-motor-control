@@ -722,6 +722,11 @@
         if (refSeed && (!best || refSeed.sse < best.sse)) best = refSeed;
       }
     }
+    if (best && arx) {
+      best.arxA = arx.a;
+      best.arxB = arx.b;
+      best.arxSse = arx.sse;
+    }
     return best;
   }
 
@@ -1414,11 +1419,15 @@
 
     return {
       na, nb, nk, Ts,
-      u0, y0,
+      u0, y0, uMin, uMax,
       a, b,
+      arxA: melhorEst.arxA || null,
+      arxB: melhorEst.arxB || null,
+      arxSse: Number.isFinite(melhorEst.arxSse) ? melhorEst.arxSse : null,
+      numDC, denDC, sse, sst, mse,
       polos, zeros, estavel, ganhoDC,
       fitPct, rmse, r2, aic, bic,
-      yExp, yFilt, ySim, t,
+      yExp, yFilt, ySim, u, t,
       eqDiff, gzInv, gzPos,
       fopdt, piZ,
       nAmostrasBrutas: nBruto,

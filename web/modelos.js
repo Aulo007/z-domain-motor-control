@@ -406,10 +406,105 @@
       if (B.placa.cfg?.tau_f > 0) linhaDl(dl, "Filtro digital do PI", "τf = " + num(B.placa.cfg.tau_f, 2) + " s", "Filtro IIR passa-baixas F(z) na realimentação (Modo 2) para evitar oscilação de PWM.");
       linhaDl(dl, "Erro na subida / retorno", (Number.isFinite(m.es) ? num(m.es * 100, 1) + "%" : "—") + " / " + (Number.isFinite(m.er) ? num(m.er * 100, 1) + "%" : "—"), "Erro RMS relativo à amplitude do degrau no ensaio D.");
       if (B.placa.cfg) linhaDl(dl, "PWM usado", num(B.placa.cfg.base, 2) + " – " + num(B.placa.cfg.base + B.placa.cfg.step, 2) + " %");
+      renderPassoModelo(m, z, B.placa.cfg);
       atualizarSintonia();
     }
+    el("modeloPassoBox").hidden = !temModelo;
     el("sintoniaBox").hidden = !temModelo;
     renderBiblioteca();
+  }
+
+  function addPasso(ol, titulo, refCodigo, texto, conta) {
+    const li = document.createElement("li");
+    const cab = document.createElement("div");
+    cab.className = "passo-cab";
+    const st = document.createElement("strong");
+    st.textContent = titulo;
+    const ref = document.createElement("span");
+    ref.className = "passo-ref";
+    ref.textContent = refCodigo;
+    cab.append(st, ref);
+    const p = document.createElement("span");
+    p.textContent = texto;
+    li.append(cab, p);
+    if (conta) {
+      const c = document.createElement("code");
+      c.className = "passo-conta";
+      c.textContent = conta;
+      li.append(c);
+    }
+    ol.append(li);
+  }
+
+  function renderPassoModelo(m, z, cfg) {
+    const ol = el("modeloPassoLista");
+    if (!ol) return;
+    ol.replaceChildren();
+    const base = cfg?.base ?? m.base ?? 5;
+    const step = cfg?.step ?? m.step ?? ((m.high - m.low) / Math.max(1e-6, m.K));
+    const span = m.high - m.low;
+    const y28 = m.low + 0.283469 * span;
+    const y63 = m.low + 0.632121 * span;
+    const t63Est = m.L + m.tau;
+    const t28Est = t63Est - m.tau / 1.5;
+    const tauF = cfg?.tau_f ?? 0;
+
+    addPasso(
+      ol,
+      "1. Médias de regime e ganho estático K",
+      "include/model.h · linhas 17–27 e 139",
+      "Trace::tail() calcula a média dos 20 blocos finais do patamar base (" + num(base, 1) + "%) e do degrau (" + num(base + step, 1) + "%):",
+      "Δy = y_alto − y_baixo = " + num(m.high, 2) + " − " + num(m.low, 2) + " = " + num(span, 2) + " RPM\n" +
+      "K  = Δy / Δu = " + num(span, 2) + " / " + num(step, 2) + " = " + num(m.K, 5) + " RPM/%"
+    );
+    addPasso(
+      ol,
+      "2. Constante de tempo τ e atraso L na subida",
+      "include/model.h · linhas 35–50 e 105–137",
+      "Trace::crossing() interpola a passagem por 28,35% (" + num(y28, 1) + " RPM) e 63,21% (" + num(y63, 1) + " RPM) do degrau (com mediana de 3 blocos e reserva por área no Modo 2):",
+      "t_28 ≈ " + num(Math.max(0, t28Est), 3) + " s   |   t_63 ≈ " + num(t63Est, 3) + " s\n" +
+      "τ = 1,5 · (t_63 − t_28) = " + num(m.tau, 4) + " s   |   L = máx(0; t_63 − τ) = " + num(m.L, 4) + " s"
+    );
+    addPasso(
+      ol,
+      "3. Conversão exata de G(s) para G(z) por ZOH",
+      "include/model.h · linhas 169–174",
+      "Model::toDiscreteZ() discretiza a planta contínua para o período Ts = " + num(z.Ts, 3) + " s:",
+      "a1 = −exp(−Ts / τ) = −exp(−" + num(z.Ts, 3) + " / " + num(m.tau, 4) + ") = " + num(z.a1, 6) + "  (polo z = " + num(-z.a1, 6) + ")\n" +
+      "b1 = K · (1 + a1) = " + num(m.K, 4) + " · (1 " + (z.a1 < 0 ? "− " : "+ ") + num(Math.abs(z.a1), 6) + ") = " + num(z.b1, 6) + "\n" +
+      "nk = round(L / Ts) + 1 = round(" + num(m.L, 4) + " / " + num(z.Ts, 3) + ") + 1 = " + z.nk + " amostras"
+    );
+    if (tauF > 0) {
+      const tFast = Math.min(m.tau, tauF), tSlow = Math.max(m.tau, tauF);
+      const tauEq = tSlow + 0.5 * tFast, lagEq = m.L + 0.5 * tFast;
+      const lam = Math.max(1.2, 2 * tauEq, 3 * lagEq, 10 * z.Ts);
+      addPasso(
+        ol,
+        "4. Sintonia SIMC com regra da metade de Skogestad (Modo 2)",
+        "include/model.h · linhas 140–151",
+        "Inclui o filtro digital IIR F(z) (τf = " + num(tauF, 2) + " s) no modelo equivalente antes de calcular os ganhos:",
+        "τ_eq = " + num(tSlow, 3) + " + 0,5·" + num(tFast, 3) + " = " + num(tauEq, 4) + " s   |   L_eq = " + num(m.L, 3) + " + 0,5·" + num(tFast, 3) + " = " + num(lagEq, 4) + " s\n" +
+        "λ_padrao = máx(1,2; 2·τ_eq; 3·L_eq) = " + num(lam, 3) + " s  →  na placa: Kp = " + num(m.kp, 6) + ", Ki = " + num(m.ki, 6)
+      );
+    } else {
+      const lam = Math.max(m.tau, 3 * m.L, 10 * z.Ts);
+      addPasso(
+        ol,
+        "4. Sintonia SIMC dos ganhos Kp e Ki (Modo 1)",
+        "include/model.h · linhas 152–155",
+        "Calcula os ganhos proporcionais e integrais a partir de K, τ e L:",
+        "λ = máx(τ; 3L; 10·Ts) = " + num(lam, 3) + " s\n" +
+        "Kp = τ / [K·(λ + L)] = " + num(m.kp, 6) + "   |   Ki = Kp / mín(τ; 4(λ + L)) = " + num(m.ki, 6)
+      );
+    }
+    addPasso(
+      ol,
+      "5. Controlador PI digital C(z) executado a cada 20 ms",
+      "src/main.cpp:164–165 · include/model.h:196–200",
+      "Equivalência direta entre PiController::update() e a função discreta por Euler regressivo:",
+      "q0 = Kp + Ki·Ts = " + num(m.kp, 6) + " + " + num(m.ki, 6) + "·" + num(z.Ts, 3) + " = " + num(z.q0, 6) + "\n" +
+      "q1 = −Kp = " + num(z.q1, 6) + "   →   Δu[k] = q0·e[k] + q1·e[k−1]  (saturado em [" + num(base, 0) + "%, " + num(base + step, 0) + "%])"
+    );
   }
 
   function atualizarSintonia() {

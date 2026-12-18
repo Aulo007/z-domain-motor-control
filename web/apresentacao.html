@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Apresentação e código · Bancada motor-gerador</title>
-<link rel="stylesheet" href="estilo.css?v=9">
+<link rel="stylesheet" href="estilo.css?v=11">
 </head>
 <body>
 <header><div class="bar"><strong>Bancada <i>/</i> Motor–gerador</strong><nav><a href="index.html">Painel</a><b>Apresentação</b><a href="ligacoes.html">Guia de ligação</a></nav></div></header>
@@ -136,7 +136,30 @@ gain = span / step;            // ganho estático K = ΔRPM / ΔPWM</code></pre>
 </section>
 
 <section>
-  <h2>5. Onde o controle PI e o filtro anti-ruído rodam a cada 20 ms</h2>
+  <h2>5. Exemplo numérico resolvido conta por conta (como explicar no quadro/slide)</h2>
+  <p>Suponha um ensaio real na bancada com degrau de PWM de <code>5% → 15%</code> (<span class="m-inline">Δ<var>u</var> = 10%</span>), onde a rotação estabiliza em <span class="m-inline"><var>y</var><sub>baixo</sub> = 55,0 RPM</span> na base e <span class="m-inline"><var>y</var><sub>alto</sub> = 85,0 RPM</span> no topo (<span class="m-inline">Δ<var>y</var> = 30,0 RPM</span>), cruzando 28,35% em <span class="m-inline"><var>t</var><sub>28</sub> = 0,32 s</span> e 63,21% em <span class="m-inline"><var>t</var><sub>63</sub> = 0,72 s</span>:</p>
+  <ol>
+    <li><b>Ganho estático (<span class="m-inline"><var>K</var></span>)</b> — <code>include/model.h:139</code>:<br>
+      <code>K = (85,0 − 55,0) / (15 − 5) = 30,0 / 10 = 3,00 RPM/%</code></li>
+    <li><b>Constante de tempo (<span class="m-inline"><var>τ</var></span>) e atraso (<span class="m-inline"><var>L</var></span>)</b> — <code>include/model.h:108–109 / 125–126</code>:<br>
+      <code>τ = 1,5 · (0,72 − 0,32) = 0,60 s</code> &nbsp;|&nbsp; <code>L = 0,72 − 0,60 = 0,12 s</code> &nbsp;→&nbsp; <span class="m-inline"><var>G</var>(<var>s</var>) = 3,00·<var>e</var><sup>−0,12<var>s</var></sup> / (0,60<var>s</var> + 1)</span></li>
+    <li><b>Conversão para o Domínio Z (<span class="m-inline"><var>T</var><sub>s</sub> = 0,02 s</span>)</b> — <code>include/model.h:169–174</code>:<br>
+      <code>a1 = −e^(−0,02 / 0,60) = −0,967216</code> (polo discreto <span class="m-inline"><var>p</var> = 0,9672 &lt; 1</span>)<br>
+      <code>b1 = 3,00 · (1 − 0,967216) = 0,098352</code> &nbsp;|&nbsp; <code>nk = round(0,12 / 0,02) + 1 = 7 amostras</code><br>
+      Equação a diferenças da planta: <code>Δy[k] = 0,967216·Δy[k−1] + 0,098352·Δu[k−7]</code></li>
+    <li><b>Sintonia do PI com filtro digital (<span class="m-inline"><var>τ</var><sub>f</sub> = 0,50 s</span>, Modo 2)</b> — <code>include/model.h:141–150</code>:<br>
+      <code>τ_eq = 0,60 + 0,5·(0,50) = 0,85 s</code> &nbsp;|&nbsp; <code>L_eq = 0,12 + 0,5·(0,50) = 0,37 s</code><br>
+      <code>λ = máx(1,20; 2·0,85; 3·0,37) = 1,70 s</code><br>
+      <code>Kp = 0,85 / [3,00 · (1,70 + 0,37)] = 0,136876 %/RPM</code> &nbsp;|&nbsp; <code>Ki = 0,136876 / 0,85 = 0,161031 %/(RPM·s)</code></li>
+    <li><b>Controlador PI discreto <span class="m-inline"><var>C</var>(<var>z</var>)</span></b> — <code>src/main.cpp:164–165</code> e <code>include/model.h:196–200</code>:<br>
+      <code>q0 = Kp + Ki·Ts = 0,136876 + 0,161031·(0,02) = 0,140097</code> &nbsp;|&nbsp; <code>q1 = −Kp = −0,136876</code><br>
+      <code>C(z) = (0,14010 − 0,13688·z⁻¹) / (1 − z⁻¹)</code></li>
+  </ol>
+  <p><i>Dica ao vivo no painel:</i> tanto no cartão <b>Modelo da planta</b> quanto na seção <b>Identificação no Domínio Z</b>, abra a caixa <b>"Passo a passo do cálculo…"</b> para mostrar essas mesmas contas preenchidas automaticamente com os números do seu ensaio, e use o botão <b>Baixar dados + curva (CSV)</b> para abrir a planilha completa no Excel/MATLAB.</p>
+</section>
+
+<section>
+  <h2>6. Onde o controle PI e o filtro anti-ruído rodam a cada 20 ms</h2>
   <p>Durante a regulação (<code>mode == Mode::control</code> em <code>include/controller.h</code>, linhas <code>107–125</code>), cada amostra de 20 ms passa pelo filtro digital IIR <span class="m-inline"><var>F</var>(<var>z</var>)</span> (no Modo 2), entra em <code>PiController::update()</code> (<code>include/model.h</code>, linhas <code>196–200</code>), passa pelo limitador de rampa e vai ao registrador <code>OCR1A</code> do Timer1 (<code>writeDuty</code> em <code>src/main.cpp</code>, linha <code>57</code>):</p>
 <pre><code>// include/controller.h (linhas 109–124):
 const float alpha = 1.0f - expf(-dt / cfg::filterTauS); // tau_f = 0,50 s no Modo 2
@@ -162,7 +185,7 @@ duty = clip(nextDuty, duty - maxStep, duty + maxStep);</code></pre>
 </section>
 
 <section>
-  <h2>6. Mapa rápido de todos os arquivos</h2>
+  <h2>7. Roteiro de linhas para abrir no VS Code (atalho Ctrl+G)</h2>
   <table>
     <thead><tr><th>Arquivo</th><th>Onde roda</th><th>O que procurar nele</th></tr></thead>
     <tbody>

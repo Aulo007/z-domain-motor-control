@@ -120,12 +120,14 @@
       );
       el("zResultado").hidden = false;
       el("zBtnExportar").disabled = false;
+      el("zBtnBaixarCsv").disabled = false;
       renderizarResultados();
     } catch (err) {
       console.error(err);
       comparacao = null;
       el("zResultado").hidden = true;
       el("zBtnExportar").disabled = true;
+      el("zBtnBaixarCsv").disabled = true;
       el("zAviso").hidden = true;
       setStatus("Não foi possível identificar G(z): " + (err?.message || err), "Falha", "alerta");
       atualizarBotaoEnviar();
@@ -260,6 +262,116 @@
       if (Number.isFinite(m.piZ.q0) && Number.isFinite(m.piZ.q1)) {
         linha("Coeficientes C(z)", "q0=" + fmt(m.piZ.q0, 5) + " · q1=" + fmt(m.piZ.q1, 5));
       }
+    }
+    renderizarPassoAPassoZ(m);
+  }
+
+  function addPassoZ(ol, titulo, refCodigo, texto, conta) {
+    const li = document.createElement("li");
+    const cab = document.createElement("div");
+    cab.className = "passo-cab";
+    const st = document.createElement("strong");
+    st.textContent = titulo;
+    const ref = document.createElement("span");
+    ref.className = "passo-ref";
+    ref.textContent = refCodigo;
+    cab.append(st, ref);
+    const p = document.createElement("span");
+    p.textContent = texto;
+    li.append(cab, p);
+    if (conta) {
+      const c = document.createElement("code");
+      c.className = "passo-conta";
+      c.textContent = conta;
+      li.append(c);
+    }
+    ol.append(li);
+  }
+
+  function renderizarPassoAPassoZ(m) {
+    const ol = el("zPassoLista");
+    if (!ol || !m) return;
+    ol.replaceChildren();
+    const nBruto = m.nAmostrasBrutas ?? m.yExp?.length ?? 0;
+    const N = m.nAmostrasUsadas ?? m.ySim?.length ?? 0;
+    const origemRef = dadosAtuais?.origem === "csv"
+      ? "web/identificacao_z.js · parseCSVExterno:768 e estimarPontoOperacao:1040"
+      : "src/main.cpp:416 → monitor.js:115 → identificacao_z.js:731 e 1040";
+    const vecFmt = (arr, d = 5) => "[" + (arr || []).map(v => fmt(v, d)).join("; ") + "]";
+
+    addPassoZ(
+      ol,
+      "1. Coleta dos dados (u[k], y[k]) e remoção do ponto de operação",
+      origemRef,
+      "Extrai " + fmt(nBruto, 0) + " amostras brutas → " + fmt(N, 0) + " amostras com Ts = " + fmt(m.Ts, 3) + " s e subtrai o patamar inicial (u0, y0) para identificar variações:",
+      "u0 = " + fmt(m.u0, 3) + " %   |   y0 = " + fmt(m.y0, 3) + " RPM\n" +
+      "Δu[k] = u[k] − " + fmt(m.u0, 3) + "   |   Δy[k] = y[k] − " + fmt(m.y0, 3)
+    );
+
+    const regTerms = [];
+    for (let i = 1; i <= m.na; i++) regTerms.push("−Δy[k−" + i + "]");
+    for (let j = 0; j < m.nb; j++) regTerms.push("Δu[k−" + (m.nk + j) + "]");
+    const arxConta = "φ[k] = [" + regTerms.join(", ") + "]ᵀ   →   sistema linear (" + (m.na + m.nb) + "×" + (m.na + m.nb) + "): (ΦᵀΦ + λI)·θ = ΦᵀY\n" +
+      (m.arxA ? ("Semente ARX: a_ARX = " + vecFmt(m.arxA, 5) + " | b_ARX = " + vecFmt(m.arxB, 5) +
+        (Number.isFinite(m.arxSse) ? "  (SSE_ARX = " + fmt(m.arxSse, 2) + ")" : ""))
+        : ("a = " + vecFmt(m.a, 5) + " | b = " + vecFmt(m.b, 5)));
+    addPassoZ(
+      ol,
+      "2. Mínimos Quadrados Lineares ARX (semente inicial + estabilização)",
+      "web/identificacao_z.js · estimarARX:511–547 · resolverLinear:93–134",
+      "Monta a matriz de regressores Φ sobre as " + fmt(N, 0) + " amostras e resolve por eliminação de Gauss com pivoteamento parcial:",
+      arxConta
+    );
+
+    addPassoZ(
+      ol,
+      "3. Refinamento não linear Output-Error (Steiglitz-McBride + Levenberg-Marquardt)",
+      "web/identificacao_z.js · filtrarInvA:421 · refinarOE:550–699 · simularModelo:355",
+      "Pré-filtra entrada e saída por 1/A(z⁻¹) e otimiza os coeficientes minimizando o erro de simulação livre ∑(y[k] − ŷ[k])² (elimina o viés de ruído do ARX):",
+      "a_final = " + vecFmt(m.a, 6) + "   |   b_final = " + vecFmt(m.b, 6) + "   |   atraso nk = " + m.nk + "\n" +
+      "SSE_final = " + fmt(m.sse, 3) + "   |   MSE = SSE / N = " + fmt(m.mse, 5) + "   |   RMSE = √MSE = " + fmt(m.rmse, 4) + " RPM"
+    );
+
+    const metodoRaiz = m.na === 1 ? "1º grau direta (p1 = −a1)"
+      : m.na === 2 ? "2º grau (Bhaskara numericamente estável)"
+      : "3º grau (fórmula de Cardano + polimento de Newton-Raphson)";
+    const linhasPolos = (m.polos || []).map((p, idx) => {
+      const sRe = p.mag > 1e-12 ? Math.log(p.mag) / m.Ts : 0;
+      const sIm = Math.atan2(p.im || 0, p.re || 0) / m.Ts;
+      let sStr = "s" + (idx + 1) + " = ln(p" + (idx + 1) + ")/Ts = " + fmt(sRe, 3) + (Math.abs(sIm) > 1e-4 ? (sIm >= 0 ? " + " : " − ") + fmt(Math.abs(sIm), 3) + "j" : "") + " rad/s";
+      if (Math.abs(p.im || 0) > 1e-5 && Number.isFinite(p.zeta)) sStr += " (ζ=" + fmt(p.zeta, 3) + ", ωn=" + fmt(p.wn, 2) + ")";
+      else if (sRe < -1e-6) sStr += " (τ=" + fmt(-1 / sRe, 3) + " s)";
+      return "p" + (idx + 1) + " = " + formatarComplexo(p, 5) + " (|p|=" + fmt(p.mag, 4) + ")  →  " + sStr;
+    }).join("\n");
+    addPassoZ(
+      ol,
+      "4. Raízes do denominador A(z) = 0 (polos) e equivalente contínuo",
+      "web/identificacao_z.js · raizesPolinomio:185–257 · anotarRaiz:140–153",
+      "Resolve z^" + m.na + " + a1·z^" + (m.na - 1) + " + … = 0 por " + metodoRaiz + " e mapeia ao plano S via s = ln(z)/Ts:",
+      linhasPolos || "—"
+    );
+
+    const numDC = Number.isFinite(m.numDC) ? m.numDC : (m.b || []).reduce((s, v) => s + v, 0);
+    const denDC = Number.isFinite(m.denDC) ? m.denDC : 1 + (m.a || []).reduce((s, v) => s + v, 0);
+    addPassoZ(
+      ol,
+      "5. Ganho estático DC, índice FIT (%) e critério BIC de escolha da ordem",
+      "web/identificacao_z.js · linhas 1384–1405 e compararOrdens:1433–1480",
+      "Avalia G(z) em z = 1 (regime permanente) e penaliza parâmetros extras (k = na + nb = " + (m.na + m.nb) + ") pelo BIC:",
+      "Ganho DC = G(1) = (∑ b_j) / (1 + ∑ a_i) = (" + fmt(numDC, 6) + ") / (" + fmt(denDC, 6) + ") = " + fmt(m.ganhoDC, 4) + " RPM/%\n" +
+      "FIT (%)  = 100 · (1 − √(SSE / SST)) = 100 · (1 − √(" + fmt(m.sse, 2) + " / " + fmt(m.sst, 2) + ")) = " + fmt(m.fitPct, 2) + "%\n" +
+      "BIC      = N·ln(MSE) + k·ln(N) = " + fmt(N, 0) + "·ln(" + fmt(m.mse, 5) + ") + " + (m.na + m.nb) + "·ln(" + fmt(N, 0) + ") = " + fmt(m.bic, 1)
+    );
+
+    if (m.piZ && Number.isFinite(m.piZ.kp)) {
+      addPassoZ(
+        ol,
+        "6. Sintonia do controlador PI digital C(z) a partir do modelo identificado",
+        "web/identificacao_z.js · extrairFOPDT:1068–1127 · calcularPIZ:1129–1158",
+        "Extrai (K=" + fmt(m.fopdt?.K, 3) + ", τ=" + fmt(m.fopdt?.tau, 3) + " s, L=" + fmt(m.fopdt?.L, 3) + " s) da resposta ao degrau de G(z) e discretiza o PI para Ts_ctrl = " + fmt(m.piZ.Ts, 3) + " s:",
+        "λ = " + fmt(m.piZ.lambda, 3) + " s  →  Kp = " + fmt(m.piZ.kp, 6) + "  |  Ki = " + fmt(m.piZ.ki, 6) + " (Ti = " + fmt(m.piZ.Ti, 3) + " s)\n" +
+        "q0 = Kp + Ki·Ts = " + fmt(m.piZ.q0, 6) + "   |   q1 = −Kp = " + fmt(m.piZ.q1, 6)
+      );
     }
   }
 
@@ -606,7 +718,36 @@
     executarIdentificacao();
   };
 
+  function baixarCsvZ() {
+    const m = modeloSelecionado();
+    if (!m || !m.ySim?.length) return;
+    const n = m.ySim.length;
+    const tArr = m.t || [];
+    const uArr = m.u || [];
+    const yExp = m.yExp || [];
+    const yFilt = m.yFilt || yExp;
+    const linhas = ["k,tempo_s,u_pwm_pct,y_experimental_rpm,y_filtrado_rpm,y_modelo_gz_rpm,erro_rpm"];
+    for (let k = 0; k < n; k++) {
+      const tk = Number.isFinite(tArr[k]) ? tArr[k].toFixed(4) : (k * (m.Ts || 0.02)).toFixed(4);
+      const uk = Number.isFinite(uArr[k]) ? uArr[k].toFixed(4) : "";
+      const yek = Number.isFinite(yExp[k]) ? yExp[k].toFixed(4) : "";
+      const yfk = Number.isFinite(yFilt[k]) ? yFilt[k].toFixed(4) : "";
+      const ysk = Number.isFinite(m.ySim[k]) ? m.ySim[k].toFixed(4) : "";
+      const err = Number.isFinite(yFilt[k]) && Number.isFinite(m.ySim[k]) ? (yFilt[k] - m.ySim[k]).toFixed(4) : "";
+      linhas.push([k, tk, uk, yek, yfk, ysk, err].join(","));
+    }
+    const blob = new Blob([linhas.join("\n") + "\n"], { type: "text/csv;charset=utf-8" });
+    const a = document.createElement("a");
+    const carimbo = new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-");
+    a.href = URL.createObjectURL(blob);
+    a.download = "dados-curva-z-ordem" + m.na + "-" + slug(dadosAtuais?.nome) + "-" + carimbo + ".csv";
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    B.notice("Planilha com dados e curva G(z) baixada como " + a.download + ".");
+  }
+
   el("zBtnExportar").onclick = exportarJsonZ;
+  el("zBtnBaixarCsv").onclick = baixarCsvZ;
   el("zBtnEnviarPi").onclick = enviarPiAoUno;
 
   // Mudanças de parâmetros re-executam a identificação automaticamente se houver dados carregados

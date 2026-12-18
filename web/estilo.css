@@ -135,7 +135,14 @@ dt[title]{cursor:help;text-decoration:underline dotted #9fb0a7;text-underline-of
 dd{margin:0;text-align:right;font-family:"IBM Plex Mono",Consolas,monospace;font-size:13px;padding-left:12px;font-variant-numeric:tabular-nums}
 .botoes{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
 details summary{cursor:pointer;font-weight:600;font-size:14px;color:#163b31}
-#sintoniaBox{margin-top:14px;border:1px solid #dce3dc;border-radius:8px;padding:10px 14px;background:#fcfdfb}
+#sintoniaBox,.passo-box{margin-top:12px;border:1px solid #dce3dc;border-radius:8px;padding:10px 14px;background:#fcfdfb}
+.passo-lista{list-style:none;margin:10px 0 2px;padding-left:0;font-size:13.5px;line-height:1.55;color:#213a31}
+.passo-lista li{margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid #edf2ee}
+.passo-lista li:last-child{margin-bottom:2px;padding-bottom:0;border-bottom:0}
+.passo-cab{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:6px;margin-bottom:3px}
+.passo-cab strong{color:#12372c;font-size:13.5px}
+.passo-ref{font-family:"IBM Plex Mono",Consolas,monospace;font-size:11.5px;background:#e5efe9;color:#0e4f3d;padding:2px 8px;border-radius:999px;white-space:nowrap}
+.passo-conta{display:block;font-family:"IBM Plex Mono",Consolas,monospace;font-size:12.5px;background:#f3f7f4;border:1px solid #dce5de;border-radius:6px;padding:6px 9px;margin-top:5px;color:#14382d;overflow-x:auto;white-space:pre-wrap;word-break:break-word}
 .sintonias{display:flex;flex-wrap:wrap;gap:14px;margin:10px 0 0;font-size:14px}
 .biblioteca{list-style:none;margin:0;padding:0;max-height:360px;overflow:auto;scrollbar-width:thin;scrollbar-color:#b7c6bd transparent}
 .biblioteca li{border:1px solid #dce3dc;border-radius:8px;padding:10px 12px;margin-bottom:8px;transition:border-color .14s ease}

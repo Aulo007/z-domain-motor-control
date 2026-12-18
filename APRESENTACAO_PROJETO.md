@@ -110,6 +110,28 @@ Com $\text{PPR} = 1000$ e janela de `20 ms`, uma variação de `1` pulso na cont
 
 ---
 
+## 2.4. Exemplo numérico resolvido passo a passo (para mostrar ao professor)
+
+Tomando um ensaio típico da bancada com degrau de PWM de `5% → 15%` ($\Delta u = 10\%$), no qual a velocidade média sai de $y_{\text{baixo}} = 55{,}0\text{ RPM}$ para $y_{\text{alto}} = 85{,}0\text{ RPM}$ ($\Delta y = 30{,}0\text{ RPM}$) e cruza $28{,}35\%$ ($63{,}5\text{ RPM}$) em $t_{28} = 0{,}32\text{ s}$ e $63{,}21\%$ ($74{,}0\text{ RPM}$) em $t_{63} = 0{,}72\text{ s}$:
+
+1. **Ganho estático $K$** (`include/model.h`, linha `139`):
+   $$K = \frac{85{,}0 - 55{,}0}{15 - 5} = \frac{30{,}0}{10} = 3{,}00\text{ RPM/\%}$$
+2. **Constante de tempo $\tau$ e atraso $L$** (`include/model.h`, linhas `108–109` e `125–126`):
+   $$\tau = 1{,}5\,(0{,}72 - 0{,}32) = 0{,}60\text{ s}, \qquad L = 0{,}72 - 0{,}60 = 0{,}12\text{ s} \implies G(s) = \frac{3{,}00\,e^{-0{,}12s}}{0{,}60s + 1}$$
+3. **Discretização ZOH para $T_s = 0{,}02\text{ s}$** (`include/model.h`, linhas `169–174`):
+   $$a_1 = -e^{-0{,}02/0{,}60} = -0{,}967216, \qquad b_1 = 3{,}00\,(1 - 0{,}967216) = 0{,}098352, \qquad n_k = \operatorname{round}\!\left(\frac{0{,}12}{0{,}02}\right) + 1 = 7$$
+   $$G(z) = \frac{0{,}09835\,z^{-7}}{1 - 0{,}9672\,z^{-1}} \iff \Delta y[k] = 0{,}967216\,\Delta y[k-1] + 0{,}098352\,\Delta u[k-7]$$
+4. **Sintonia SIMC com filtro digital $\tau_f = 0{,}50\text{ s}$ (Modo 2)** (`include/model.h`, linhas `141–150`):
+   $$\tau_{\text{eq}} = 0{,}60 + 0{,}5(0{,}50) = 0{,}85\text{ s}, \qquad L_{\text{eq}} = 0{,}12 + 0{,}5(0{,}50) = 0{,}37\text{ s}, \qquad \lambda = \max(1{,}20;\; 2\cdot 0{,}85;\; 3\cdot 0{,}37) = 1{,}70\text{ s}$$
+   $$K_p = \frac{0{,}85}{3{,}00\,(1{,}70 + 0{,}37)} = 0{,}136876\text{ \%/RPM}, \qquad K_i = \frac{0{,}136876}{0{,}85} = 0{,}161031\text{ \%/(RPM}\cdot\text{s)}$$
+5. **Controlador PI digital $C(z)$** (`src/main.cpp`, linhas `164–165`, e `include/model.h`, linhas `196–200`):
+   $$q_0 = K_p + K_i T_s = 0{,}136876 + 0{,}161031(0{,}02) = 0{,}140097, \qquad q_1 = -K_p = -0{,}136876$$
+   $$C(z) = \frac{0{,}14010 - 0{,}13688\,z^{-1}}{1 - z^{-1}}$$
+
+No próprio painel web (`index.html`), abrir a gaveta **"Passo a passo do cálculo…"** (disponível tanto no cartão **Modelo da planta** quanto em **Identificação no Domínio Z**) exibe essas mesmas etapas substituídas automaticamente pelos números reais do ensaio aberto, além do botão **Baixar dados + curva (CSV)** para entregar a planilha com $t$, $u[k]$, $y_{\text{medido}}[k]$ e $\hat{y}_{G(z)}[k]$.
+
+---
+
 ## 3. Por dentro do firmware (`include/` e `src/`)
 
 ### 3.1. `include/config.h` — Limites físicos e modos de operação
