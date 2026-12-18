@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Guia de ligação · Bancada motor-gerador</title><link rel="stylesheet" href="estilo.css?v=8">
+<title>Guia de ligação · Bancada motor-gerador</title><link rel="stylesheet" href="estilo.css?v=9">
 <header><div class="bar"><strong>Bancada <i>/</i> Motor–gerador</strong><nav><a href="index.html">Painel</a><a href="apresentacao.html">Apresentação</a><b>Guia de ligação</b></nav></div></header>
 <main class="manual"><h1>Guia de ligação</h1>
 <p>Use a numeração impressa nas barras DIGITAL e POWER do Uno. Os números abaixo correspondem ao firmware para ATmega328P a 16 MHz. A posição visual dos fios e as cores dos jumpers da foto são insuficientes para identificar os bornes da bancada.</p>
@@ -10,7 +10,7 @@
 <tr><td>Encoder · saída B</td><td><b>Uno D3</b> · PD3</td><td>Entrada digital. O nível de B na subida de A indica o sentido.</td></tr>
 <tr><td>Encoder · VCC</td><td>Positivo da fonte aprovada para o encoder</td><td>A etiqueta indica 5–24 Vcc. Confira a fonte já instalada e a ficha da unidade. Evite alimentar o mesmo cabo por duas fontes.</td></tr>
 <tr><td>Encoder · 0 V</td><td>0 V da fonte do encoder e referência do receptor A/B</td><td>Com saídas NPN ligadas diretamente ao Uno, o receptor usa <b>GND do Uno</b>. Se houver receptor isolado, siga o esquema dos dois lados.</td></tr>
-<tr><td>Uno · <b>5V</b></td><td>Pull-up de A e pull-up de B, se necessários</td><td>Um resistor entre +5 V e A, outro entre +5 V e B. O código usa INPUT. Confira pull-ups existentes e a forma de onda antes de adicionar resistores.</td></tr>
+<tr><td>Uno · <b>5V (POWER)</b></td><td>Pull-ups <b>R1 = 10 kΩ</b> (A/D2) e <b>R2 = 10 kΩ</b> (B/D3)</td><td>O positivo da fonte externa vai somente ao VCC do encoder; os dois resistores de 10 kΩ puxam D2 e D3 para os +5 V do Uno. O código configura D2 e D3 como <code>INPUT</code>.</td></tr>
 <tr><td>Uno · <b>~9</b> · PB1/OC1A</td><td>Entrada <b>PWM</b> do conversor</td><td>Saída digital 0/5 V a 2 kHz. Selecione a faixa de entrada compatível com 5 V na versão instalada.</td></tr>
 <tr><td>Uno · <b>GND</b></td><td>Comum da <b>entrada PWM</b> do conversor</td><td>Forme o par com D9. Identifique o retorno correspondente na serigrafia.</td></tr>
 <tr><td>Fonte CC do conversor · + e −</td><td>VCC e comum de <b>alimentação</b> do conversor</td><td>O anúncio informa 5–12 V. Uma placa semelhante especifica 12–30 V. Confirme a revisão e a fonte existente antes de energizar.</td></tr>
@@ -18,7 +18,11 @@
 <tr><td>Conversor · comum de <b>saída</b></td><td>Comum analógico da mesma entrada do inversor</td><td>Confirmar nome e número no manual do modelo e módulo de I/O instalados. A entrada AI recebe VOUT. O borne +10 V de referência do inversor é uma saída.</td></tr>
 <tr><td>PC · USB</td><td>Conector USB do Uno</td><td>O monitor PlatformIO utiliza a ponte USB–serial a 115200 baud. O navegador lê o arquivo gravado no PC.</td></tr>
 </tbody></table>
-<p><strong>Quatro fios do encoder.</strong> Uma ficha do E38S6G5-1000B-G24N lista vermelho = VCC, preto = 0 V, branco = A, verde = B. Essas cores são referência de catálogo. Confirme a identificação na sua unidade e nas emendas. Uma malha de blindagem, quando presente, segue o esquema de blindagem da instalação.</p>
+<p><strong>Quatro fios do encoder e montagem dos pull-ups de 10 kΩ.</strong> Na ficha do E38S6G5-1000B-G24N: vermelho = VCC, preto = 0 V, branco = A (`D2`), verde = B (`D3`). Como as saídas são NPN de coletor aberto e o encoder recebe alimentação externa, os resistores <b>R1 = 10 kΩ</b> e <b>R2 = 10 kΩ</b> são ligados ao pino <b>5V (POWER)</b> do próprio Uno (nunca ao positivo da fonte externa), unindo o <b>0 V</b> da fonte externa ao <b>GND</b> do Uno:</p>
+<figure>
+  <img src="img/ligacao-pullups-encoder.jpg" alt="Esquema de ligação dos resistores de pull-up R1 e R2 de 10 kΩ entre os canais A (D2) e B (D3) do encoder E38S6G5-1000B-G24N e o pino 5V do Arduino Uno, com fonte externa ligada apenas ao VCC do encoder e referência 0 V comum ao GND.">
+  <figcaption>Montagem utilizada na bancada: fonte externa dedicada ao VCC do encoder (fio vermelho), referência comum entre 0 V da fonte e GND do Uno (fio preto) e pull-ups R1 = 10 kΩ e R2 = 10 kΩ referenciados aos +5 V do Uno.</figcaption>
+</figure>
 <p><strong>Níveis elétricos.</strong> O positivo da fonte do encoder e o positivo dos pull-ups podem ter tensões diferentes. Antes de ligar A/B ao Uno, verifique se ambos permanecem dentro de 0–5 V em toda a comutação. Um pull-up para 12 ou 24 V exige adaptação prévia. Nunca aplique 0–10 V, 12 V ou 24 V aos GPIOs. Distinga GND de sinal, comum analógico e terra de proteção. A foto não confirma isolamento entre os bornes do conversor.</p></section>
 <section><h2>Demais pinos e recursos do Uno</h2>
 <table><thead><tr><th>Identificação na placa</th><th>Uso neste projeto</th></tr></thead><tbody>

@@ -59,17 +59,54 @@ $$f_{\text{PWM}} = \frac{16\,\text{MHz}}{1 \times (7999 + 1)} = 2000\,\text{Hz},
 
 Dentro da janela autorizada de `5%` a `15%` (`400` a `1200` ticks), o controlador passa a ter **800 níveis efetivos de comando**. Em `writeDuty()`, os extremos `0%` (`ticks == 0`) e `100%` (`ticks == 8000`) posicionam o bit `PORTB1` antes de desligar `COM1A1`, eliminando o pulso residual de 1 ciclo de clock típico do modo Fast PWM do AVR quando `OCR1A = 0`.
 
-### 2.2. Interrupção externa e leitura atômica (`src/main.cpp`, linhas 48–55 e 453–463)
-O encoder incremental `E38S6G5-1000B-G24N` entrega `1000` pulsos por volta com saídas NPN de coletor aberto:
-- O canal A (`D2` / `INT0`) chama `edge()` em cada borda de subida.
-- O canal B (`D3` / `PD3`) é lido direto no registrador `PIND & _BV(PD3)` para separar pulsos diretos (`countForward`) de pulsos reversos (`countReverse`).
-- Como a CPU AVR é de `8 bits`, ler um contador `uint16_t` fora da interrupção leva duas instruções; `snapshot()` envolve a cópia em `ATOMIC_BLOCK(ATOMIC_RESTORESTATE)` para evitar leitura rasgada quando uma borda cai entre o byte baixo e o alto.
+### 2.2. Ligação física dos pull-ups (`R1` e `R2` de `10 kΩ`), interrupção externa e leitura atômica (`src/main.cpp`, linhas 48–55, 433–434 e 453–463)
+
+O encoder incremental `E38S6G5-1000B-G24N` entrega `1000` pulsos por volta com saídas **NPN de coletor aberto**: o transistor interno de cada canal apenas fecha o fio contra `0 V` quando conduz e deixa a linha aberta quando corta. Como o encoder é alimentado por **fonte CC externa** (fio vermelho `VCC`), os resistores de pull-up **não podem** ser ligados ao positivo dessa fonte externa — isso aplicaria tensão acima de `5 V` às portas digitais do ATmega328P.
+
+![Ligação dos pull-ups do encoder E38S6G5-1000B-G24N (R1 e R2 de 10 kΩ)](web/img/ligacao-pullups-encoder.jpg)
+
+Na montagem utilizada na bancada:
+- **Alimentação isolada nos níveis altos:** o positivo da fonte externa vai somente ao `VCC` do encoder (fio vermelho), enquanto o `0 V` da fonte externa (fio preto) é unido ao `GND` do Uno para formar a referência comum.
+- **Pull-ups `R1 = 10 kΩ` e `R2 = 10 kΩ` para `5V (POWER)` do Uno:** `R1` puxa o canal A (fio branco → `D2`) e `R2` puxa o canal B (fio verde → `D3`) para os `+5 V` regulados da própria placa, garantindo nível alto limpo de `5 V` e bordas rápidas mais imunes ao ruído eletromagnético do inversor do que o pull-up interno de `20–50 kΩ` do AVR. Por isso, em `src/main.cpp` (linha `433`), os pinos são configurados como `pinMode(2, INPUT); pinMode(3, INPUT);`.
+- **Contagem por interrupção:** o canal A (`D2` / `INT0`) chama `edge()` em cada borda de subida, e o canal B (`D3` / `PD3`) é lido direto no registrador `PIND & _BV(PD3)` para separar pulsos diretos (`countForward`) de pulsos reversos (`countReverse`).
+- **Cópia atômica (`snapshot()`):** como a CPU AVR é de `8 bits`, ler um contador `uint16_t` fora da interrupção leva duas instruções; `ATOMIC_BLOCK(ATOMIC_RESTORESTATE)` evita leitura corrompida caso chegue um pulso no meio da cópia.
 
 Em cada intervalo medido $\Delta t_{\mu\text{s}}$ (`elapsed`), a velocidade instantânea é:
 
 $$\text{RPM}[k] = \frac{60 \times 10^6}{\text{PPR}} \cdot \frac{\Delta N}{\Delta t_{\mu\text{s}}} = 60\,000 \cdot \frac{\Delta N}{\Delta t_{\mu\text{s}}}$$
 
 Com $\text{PPR} = 1000$ e janela de `20 ms`, uma variação de `1` pulso na contagem equivale a **3,0 RPM**.
+
+---
+
+## 2.3. Mapa direto no código: onde os dados entram e onde cada função de transferência é calculada
+
+### A. Caminho dos dados (do fio até os vetores de cálculo)
+
+1. **Pulso elétrico → contadores `countForward` / `countReverse`** (`src/main.cpp`, linhas `48–51` e `433–434`):
+   ```cpp
+   void edge() {
+     if (bool(PIND & _BV(PD3)) != cfg::invertEncoder) ++countForward;
+     else ++countReverse;
+   }
+   ```
+2. **Contadores → amostra de RPM a cada `20 ms`** (`src/main.cpp`, linhas `53–55` e `447–463`):
+   No `loop()`, a cada `sampleUs = 20000UL`, `snapshot(a, b)` copia os contadores atomicamente, calcula `delta = forward - reverse` e obtém `rpm = (60000000.0f / cfg::pulsesPerRev) * delta / elapsed`.
+3. **Amostras de `20 ms` → curva `trace.rpm[100]` de `200 bytes` no Uno** (`include/controller.h`, linhas `128–137`, e `include/model.h`, linhas `13–31`):
+   Durante o ensaio `D`, `Controller::sample()` soma `blockSamples` amostras (`10 × 20 ms = 200 ms`) em `totalEdges` e `blockUs` e grava uma média inteira em `trace.rpm[index++]`. Ao preencher `100` blocos (`20 s`), chama `diagnostic(width)`.
+4. **Uno → Navegador (Web Serial ou CSV externo de `20.000+` linhas)**:
+   - `telemetry()` (`src/main.cpp`, linhas `416–424`) imprime `t_ms,fase,contagem,delta,rpm,pwm_pct,ref_rpm,perdidas` pela serial a `115200 baud`;
+   - `ler()` (`web/serie.js`, linhas `117–131`) recebe os bytes pela API Web Serial e repassa a `parseLine()` (`web/monitor.js`, linhas `115–128`), que armazena cada amostra em `all[active].rows`;
+   - `IdentificacaoZ.extrairDeSessao(rows)` (`web/identificacao_z.js`, linhas `731–760`) extrai `u[k] = pwm_pct` (coluna `5`) e `y[k] = rpm` (coluna `4`), ou `IdentificacaoZ.parseCSVExterno(texto)` (linhas `768–955`) lê diretamente planilhas CSV/logs salvos.
+
+### B. Onde cada função de transferência é calculada
+
+| Função calculada | Arquivo e função exata | Linhas | Como o código faz a conta |
+| :--- | :--- | :--- | :--- |
+| **$G(s) = \dfrac{K e^{-Ls}}{\tau s + 1}$** e ganhos **$K_p, K_i$** (no Uno) | `include/model.h` → `Model::fit()` (chamada em `include/controller.h`) | `model.h:89–165` (`controller.h:211`) | `Trace::tail()` (`17–27`) mede `low` (base 5%) e `high` (topo 15%); `gain = (high - low) / step` (`139`); `trace.crossing()` (`35–50`, `105–109` / `121–137`) interpola $t_{28}$ (`28,35%`) e $t_{63}$ (`63,21%`) para achar $\tau = 1{,}5(t_{63} - t_{28})$ e $L = \max(0, t_{63} - \tau)$ (com `median3` e reserva por área `stepArea()` no Modo 2); linhas `140–155` calculam `kp` e `ki` via SIMC / Skogestad. |
+| **$G(z)$ (ZOH)** e **$C(z)$** do Uno | `include/model.h` → `Model::toDiscreteZ()` e `src/main.cpp` → `printModel()` | `model.h:169–174` e `main.cpp:156–166` | Calcula `a1 = -expf(-Ts / tau)`, `b1 = gain * (1 + a1)`, `nk = round(lag / Ts) + 1`, `q0 = kp + ki * Ts` e `q1 = -kp`, enviando a linha `# modelo_z` pela serial. |
+| **$G(z)$ de 1ª, 2ª e 3ª ordem** (1 a 3 polos, no navegador) | `web/identificacao_z.js` → `identificar()` e `compararOrdens()` | `1215–1480` | Remove ponto de operação (`estimarPontoOperacao`, `1040`), gera semente ARX por mínimos quadrados (`estimarARX`, `511–547`, Gauss em `resolverLinear`, `93–134`), estabiliza polos (`426`), refina sem viés de ruído via Steiglitz-McBride + Output-Error Levenberg-Marquardt (`refinarOE`, `550–699`), extrai polos e $\zeta, \omega_n$ (`raizesPolinomio`, `185–257`) e seleciona a ordem pelo menor `BIC` (`1404`, `1433–1480`). |
+| **Frações matemáticas na tela** | `web/equacoes.js` → `gs()`, `gzZOH()`, `gzPolinomios()`, `cz()`, `eqDiferencas()` | `102–235` | Constrói os elementos DOM `.m-frac` (numerador, barra horizontal e denominador), expoentes e subscritos exibidos em `modelos.js` e `painel_z.js`. |
 
 ---
 

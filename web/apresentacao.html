@@ -3,17 +3,17 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Apresentação e código · Bancada motor-gerador</title>
-<link rel="stylesheet" href="estilo.css?v=8">
+<link rel="stylesheet" href="estilo.css?v=9">
 </head>
 <body>
 <header><div class="bar"><strong>Bancada <i>/</i> Motor–gerador</strong><nav><a href="index.html">Painel</a><b>Apresentação</b><a href="ligacoes.html">Guia de ligação</a></nav></div></header>
 <main class="manual">
-<h1>Apresentação técnica e explicação do código</h1>
-<p class="subtitulo">Arquitetura da bancada, funcionamento do firmware no Arduino Uno, identificação nos domínios <span class="m-inline"><var>s</var></span> e <span class="m-inline"><var>z</var></span> (1, 2 e 3 polos) e controle PI digital sob ruído mecânico.</p>
+<h1>Apresentação técnica e rastreamento do código</h1>
+<p class="subtitulo">Ligação elétrica da bancada, caminho exato dos dados no firmware e no navegador (com arquivos e linhas) e onde cada função de transferência <span class="m-inline"><var>G</var>(<var>s</var>)</span>, <span class="m-inline"><var>G</var>(<var>z</var>)</span> e <span class="m-inline"><var>C</var>(<var>z</var>)</span> é calculada.</p>
 
 <section>
-  <h2>1. Como a bancada funciona</h2>
-  <p>A bancada regula a rotação de um conjunto motor–gerador acionado por inversor de frequência. O Arduino Uno (ATmega328P a 16 MHz) fecha a malha de velocidade a cada 20 ms (50 Hz), enquanto o navegador conversa com a placa por Web Serial para comandar a RPM, salvar modelos em JSON e identificar modelos discretos de até 3ª ordem.</p>
+  <h2>1. Visão geral e resultado medido na bancada</h2>
+  <p>A bancada regula a rotação de um conjunto motor–gerador acionado por inversor de frequência (`0–10 V`). O Arduino Uno (ATmega328P a 16 MHz) fecha a malha de velocidade a cada 20 ms (50 Hz), enquanto o navegador conversa com a placa por Web Serial para comandar a RPM, salvar modelos em JSON e estimar funções discretas de 1ª, 2ª e 3ª ordem.</p>
   <div class="fluxo" aria-label="Cadeia de acionamento e medição">
     <b>Uno D9 · PWM 2 kHz</b><i>→</i><b>Conversor 0–10 V</b><i>→</i><b>Inversor (0,5–1,5 V)</b><i>→</i><b>Motor–gerador + lâmpada</b><i>→</i><b>Encoder 1000 PPR (D2/D3)</b><i>→</i><b>Filtro F(z) + PI C(z)</b>
   </div>
@@ -26,85 +26,155 @@
 </section>
 
 <section>
-  <h2>2. Mapa dos arquivos do projeto</h2>
-  <p>A malha fechada roda inteira no microcontrolador. Se o navegador fechar, o Uno mantém o controle até o fim do prazo da sessão (180 s) e então zera o PWM. Os cálculos matriciais pesados de 2ª e 3ª ordem ficam em ponto flutuante de 64 bits no computador.</p>
-  <table>
-    <thead><tr><th>Arquivo</th><th>Onde roda</th><th>O que faz</th></tr></thead>
-    <tbody>
-      <tr><td><code>include/config.h</code></td><td>Uno</td><td>Define <code>MODO_OPERACAO</code> (1 = engrenagem nova, 2 = bypass para engrenagem gasta), faixa de PWM (<code>5%</code> a <code>15%</code>), PPR (<code>1000</code>), período (<code>20 ms</code>) e bandas de aprovação.</td></tr>
-      <tr><td><code>include/model.h</code></td><td>Uno</td><td>Guarda a curva <code>Trace</code> em 200 bytes, ajusta <span class="m-inline"><var>G</var>(<var>s</var>)</span> pelos tempos de 28,3% e 63,2% (ou pela área), discretiza <span class="m-inline"><var>G</var>(<var>z</var>)</span> via ZOH, calcula os ganhos SIMC/Skogestad e executa o <code>PiController</code>.</td></tr>
-      <tr><td><code>include/controller.h</code></td><td>Uno</td><td>Controla as fases do ensaio D e da regulação, confere a RPM de base antes de ligar o PI, aplica o filtro IIR <span class="m-inline"><var>F</var>(<var>z</var>)</span>, limita a rampa de PWM e checa sobrevelocidade e falta de pulso.</td></tr>
-      <tr><td><code>src/main.cpp</code></td><td>Uno</td><td>Configura o Timer1, conta bordas do encoder na interrupção <code>INT0</code> com cópia atômica, grava o modelo na EEPROM com CRC-16 e processa a serial sem bloquear a malha (<code>D</code>, <code>T</code>, <code>+</code>, <code>-</code>, <code>R</code>, <code>S</code>, <code>?</code>, <code>M</code>).</td></tr>
-      <tr><td><code>tests/controller_test.cpp</code></td><td>PC (C++)</td><td>Testa o próprio código do firmware contra uma planta simulada com atraso, quantização do encoder, degrau de carga e falhas nos Modos 1 e 2.</td></tr>
-      <tr><td><code>web/monitor.js</code> · <code>serie.js</code></td><td>Navegador</td><td>Abre a porta Web Serial a 115200 baud, lê o CSV e os cabeçalhos <code># cfg</code> / <code># modelo</code> / <code># modelo_z</code>, calcula a média de 1 s e desenha o gráfico principal.</td></tr>
-      <tr><td><code>web/modelos.js</code> · <code>controle.js</code></td><td>Navegador</td><td>Gerencia a biblioteca no <code>localStorage</code>, importa e exporta JSON, recalcula sintonias do PI, trava o slider na faixa ensaiada e aciona o PARAR (<code>Esc</code>).</td></tr>
-      <tr><td><code>web/identificacao_z.js</code> · <code>painel_z.js</code></td><td>Navegador</td><td>Estima <span class="m-inline"><var>G</var>(<var>z</var>)</span> com 1, 2 ou 3 polos (ARX + Steiglitz-McBride + Output-Error Levenberg-Marquardt), lê planilhas CSV de 20.000+ linhas, escolhe a ordem pelo BIC e plota o plano Z.</td></tr>
-      <tr><td><code>web/equacoes.js</code></td><td>Navegador</td><td>Monta as frações matemáticas empilhadas, expoentes e equações a diferenças sem depender de bibliotecas externas nem de internet.</td></tr>
-    </tbody>
-  </table>
+  <h2>2. Ligação física do encoder (pull-ups R1 e R2 de 10 kΩ)</h2>
+  <p>O encoder incremental <b>E38S6G5-1000B-G24N</b> (1.000 pulsos por volta) possui saídas <b>NPN de coletor aberto</b>: o transistor interno de cada canal apenas aterra o fio em <code>0 V</code> quando conduz e deixa o condutor aberto quando corta. Como o encoder é alimentado por uma fonte CC externa (fio vermelho <code>VCC</code>), os resistores de pull-up <b>não podem</b> ir para o positivo dessa fonte externa — isso aplicaria tensão acima de 5 V nos pinos do ATmega328P.</p>
+  <figure>
+    <img src="img/ligacao-pullups-encoder.jpg" alt="Ligação dos pull-ups R1 e R2 de 10 kΩ do encoder E38S6G5-1000B-G24N aos 5V do Arduino Uno com fonte externa no VCC e GND comum.">
+    <figcaption>Esquema montado na bancada: <b>R1 = 10 kΩ</b> puxa o canal A (fio branco → <code>D2</code>) e <b>R2 = 10 kΩ</b> puxa o canal B (fio verde → <code>D3</code>) para o pino <b>5V (POWER)</b> do Uno. O positivo da fonte externa alimenta apenas o <code>VCC</code> do encoder, e o <code>0 V</code> da fonte é unido ao <code>GND</code> do Uno.</figcaption>
+  </figure>
+  <p>Por causa desses dois resistores externos de <code>10 kΩ</code> (mais firmes contra ruído eletromagnético do inversor do que o pull-up interno de <code>20–50 kΩ</code> do AVR), o firmware configura os pinos em <code>src/main.cpp</code> (linha <code>433</code>) como entradas digitais puras: <code>pinMode(2, INPUT); pinMode(3, INPUT);</code>.</p>
 </section>
 
 <section>
-  <h2>3. Ensaio D no Uno: de G(s) para G(z) por ZOH</h2>
-  <p>Como o ATmega328P tem apenas 2 KB de RAM, cada etapa do ensaio <code>D</code> resume a janela em 100 médias inteiras (<code>uint16_t rpm[100]</code>, 200 bytes). Os 20 blocos finais dão a média de regime, o ruído e a deriva. Na subida de <code>5% → 15%</code> de PWM, o código interpola os instantes <span class="m-inline"><var>t</var><sub>28</sub></span> e <span class="m-inline"><var>t</var><sub>63</sub></span> em que a rotação cruza 28,35% e 63,21% do degrau (método de Smith):</p>
-  <div class="eq-bloco">
-    <span class="m-eq"><span class="m-lhs"><var>G</var>(<var>s</var>)<span class="m-op">=</span></span><span class="m-frac"><span class="m-sr">(</span><span class="m-num"><var>K</var><span class="m-dot">·</span><var>e</var><sup>−<var>L</var><var>s</var></sup></span><span class="m-sr">) / (</span><span class="m-den"><var>τ</var><var>s</var><span class="m-op">+</span>1</span><span class="m-sr">)</span></span></span>
-    <span class="m-eq"><span class="m-lhs"><var>K</var><span class="m-op">=</span></span><span class="m-frac"><span class="m-sr">(</span><span class="m-num"><var>y</var><sub>alto</sub><span class="m-op">−</span><var>y</var><sub>baixo</sub></span><span class="m-sr">) / (</span><span class="m-den">Δ<var>u</var></span><span class="m-sr">)</span></span></span>
-    <span class="m-eq"><span class="m-lhs"><var>τ</var><span class="m-op">=</span>1,5(<var>t</var><sub>63</sub><span class="m-op">−</span><var>t</var><sub>28</sub>)</span></span>
-    <span class="m-eq"><span class="m-lhs"><var>L</var><span class="m-op">=</span>máx(0, <var>t</var><sub>63</sub><span class="m-op">−</span><var>τ</var>)</span></span>
+  <h2>3. De onde vêm os dados? (Caminho do pulso elétrico até o vetor de amostras)</h2>
+
+  <div class="passo-codigo">
+    <h3>Passo 1 · Captura de cada pulso por interrupção de hardware <code>src/main.cpp · linhas 48–51 e 433–434</code></h3>
+    <p>Cada vez que o canal A sobe para 5 V (puxado por <code>R1 = 10 kΩ</code>), o pino <code>D2</code> dispara a interrupção <code>INT0</code> e executa <code>edge()</code>. Na mesma instrução, o código lê o bit <code>PD3</code> (pino <code>D3</code>, canal B puxado por <code>R2 = 10 kΩ</code>) direto no registrador <code>PIND</code> para saber o sentido de giro:</p>
+<pre><code>void edge() {
+  if (bool(PIND &amp; _BV(PD3)) != cfg::invertEncoder) ++countForward;
+  else ++countReverse;
+}
+// No setup():
+pinMode(2, INPUT); pinMode(3, INPUT);
+attachInterrupt(digitalPinToInterrupt(2), edge, RISING);</code></pre>
   </div>
-  <p>Logo após aprovar o modelo, <code>Model::toDiscreteZ()</code> converte <span class="m-inline"><var>G</var>(<var>s</var>)</span> para o domínio Z com segurador de ordem zero (ZOH) em <span class="m-inline"><var>T</var><sub>s</sub> = 0,02 s</span> e envia os coeficientes na linha <code># modelo_z</code>:</p>
-  <div class="eq-bloco">
-    <span class="m-eq"><span class="m-lhs"><var>G</var>(<var>z</var>)<span class="m-op">=</span></span><span class="m-frac"><span class="m-sr">(</span><span class="m-num"><var>b</var><sub>1</sub><span class="m-dot">·</span><var>z</var><sup>−<var>n</var><sub>k</sub></sup></span><span class="m-sr">) / (</span><span class="m-den">1<span class="m-op">+</span><var>a</var><sub>1</sub><span class="m-dot">·</span><var>z</var><sup>−1</sup></span><span class="m-sr">)</span></span></span>
-    <span class="m-eq"><span class="m-lhs"><var>a</var><sub>1</sub><span class="m-op">=</span>−<var>e</var><sup>−<var>T</var><sub>s</sub>/<var>τ</var></sup></span></span>
-    <span class="m-eq"><span class="m-lhs"><var>b</var><sub>1</sub><span class="m-op">=</span><var>K</var>(1<span class="m-op">+</span><var>a</var><sub>1</sub>)</span></span>
-    <span class="m-eq"><span class="m-lhs"><var>n</var><sub>k</sub><span class="m-op">=</span>round(<var>L</var>/<var>T</var><sub>s</sub>)<span class="m-op">+</span>1</span></span>
+
+  <div class="passo-codigo">
+    <h3>Passo 2 · Fechamento da janela de 20 ms e conversão para RPM <code>src/main.cpp · linhas 53–55 e 447–463</code></h3>
+    <p>No <code>loop()</code>, quando <code>micros()</code> atinge o prazo de <code>20.000 µs</code> (<code>cfg::sampleUs</code>), a função <code>snapshot()</code> bloqueia interrupções por alguns ciclos (<code>ATOMIC_BLOCK</code>) para copiar os contadores de 16 bits sem risco de corrupção, calcula quantos pulsos ocorreram na janela (<code>delta</code>) e converte para RPM:</p>
+<pre><code>snapshot(a, b);
+uint16_t forward = a - oldForward, reverse = b - oldReverse;
+if (cfg::ignoreReverse) { stageReverse += reverse; reverse = 0; } // Modo 2
+int32_t delta = static_cast&lt;int32_t&gt;(forward) - reverse;
+float rpm = (60000000.0f / cfg::pulsesPerRev) * delta / elapsed;</code></pre>
+  </div>
+
+  <div class="passo-codigo">
+    <h3>Passo 3 · Como o Uno guarda 20 s de curva em apenas 200 bytes de RAM <code>include/controller.h · linhas 128–137 | include/model.h · linhas 13–31</code></h3>
+    <p>Durante o ensaio <code>D</code>, o Uno não teria RAM para guardar 1.000 floats por etapa. Em vez disso, <code>Controller::sample()</code> soma os pulsos de <code>10</code> janelas de 20 ms (bloco de <code>200 ms</code>) e grava uma média inteira em <code>trace.rpm[index++]</code>. Ao completar <code>100</code> blocos (= <code>20 s</code> de ensaio), dispara o cálculo do modelo:</p>
+<pre><code>totalEdges += forward;
+blockUs += elapsed;
+if (++samples &lt; blockSamples) return Result::ok;
+float average = (60000000.0f / cfg::pulsesPerRev) * totalEdges / blockUs;
+trace.rpm[index++] = static_cast&lt;uint16_t&gt;(average + 0.5f); // vetor uint16_t rpm[100]</code></pre>
+  </div>
+
+  <div class="passo-codigo">
+    <h3>Passo 4 · Como os dados chegam ao navegador (ao vivo ou planilha 20k+) <code>src/main.cpp:416 | web/serie.js:117 | web/monitor.js:115 | web/identificacao_z.js:731</code></h3>
+    <p>A cada 20 ms, <code>telemetry()</code> envia uma linha CSV pela USB (<code>t_ms,fase,contagem,delta,rpm,pwm_pct,ref_rpm,perdidas</code>). No computador:</p>
+    <ul>
+      <li><code>ler()</code> em <code>web/serie.js</code> (linhas <code>117–131</code>) lê o fluxo de bytes da Web Serial;</li>
+      <li><code>parseLine()</code> em <code>web/monitor.js</code> (linhas <code>115–128</code>) transforma cada linha num vetor numérico dentro de <code>all[active].rows</code>;</li>
+      <li>Na seção do Domínio Z, <code>IdentificacaoZ.extrairDeSessao(rows)</code> (<code>web/identificacao_z.js</code>, linhas <code>731–760</code>) separa a entrada <code>u[k] = pwm_pct</code> (coluna 5) e a saída <code>y[k] = rpm</code> (coluna 4) — ou <code>parseCSVExterno(texto)</code> (linhas <code>768–955</code>) lê diretamente arquivos CSV/logs externos com 20.000+ amostras.</li>
+    </ul>
   </div>
 </section>
 
 <section>
-  <h2>4. Identificação no domínio Z com 1, 2 ou 3 polos</h2>
-  <p>Em <code>web/identificacao_z.js</code>, o navegador ajusta funções de transferência discretas gerais em torno do ponto inicial <span class="m-inline">(<var>u</var><sub>0</sub>, <var>y</var><sub>0</sub>)</span>, tanto sobre a sessão capturada quanto sobre planilhas externas longas (20.000+ amostras):</p>
-  <div class="eq-bloco">
-    <span class="m-eq"><span class="m-lhs"><var>G</var>(<var>z</var>)<span class="m-op">=</span></span><span class="m-frac"><span class="m-sr">(</span><span class="m-num"><var>B</var>(<var>z</var><sup>−1</sup>)</span><span class="m-sr">) / (</span><span class="m-den"><var>A</var>(<var>z</var><sup>−1</sup>)</span><span class="m-sr">)</span></span><span class="m-atraso"><span class="m-op">·</span><var>z</var><sup>−(<var>n</var><sub>k</sub>−1)</sup></span><span class="m-op">=</span><span class="m-frac"><span class="m-sr">(</span><span class="m-num"><var>b</var><sub>1</sub><var>z</var><sup>−1</sup><span class="m-op">+</span>⋯<span class="m-op">+</span><var>b</var><sub><var>n</var><sub>b</sub></sub><var>z</var><sup>−<var>n</var><sub>b</sub></sup></span><span class="m-sr">) / (</span><span class="m-den">1<span class="m-op">+</span><var>a</var><sub>1</sub><var>z</var><sup>−1</sup><span class="m-op">+</span>⋯<span class="m-op">+</span><var>a</var><sub><var>n</var><sub>a</sub></sub><var>z</var><sup>−<var>n</var><sub>a</sub></sup></span><span class="m-sr">)</span></span><span class="m-atraso"><span class="m-op">·</span><var>z</var><sup>−(<var>n</var><sub>k</sub>−1)</sup></span></span>
+  <h2>4. Onde e como as funções de transferência são calculadas?</h2>
+  <p>O projeto calcula funções de transferência em <b>dois lugares complementares</b>: no próprio Arduino Uno (ao fim do ensaio <code>D</code>, para controle autônomo) e no navegador (para identificação discreta de 1ª, 2ª e 3ª ordem).</p>
+
+  <div class="passo-codigo">
+    <h3>Cálculo A1 · G(s) contínua e ganhos PI dentro do Uno <code>include/model.h · Model::fit() · linhas 89–165</code></h3>
+    <p>Chamada ao término da <b>Etapa 2</b> do ensaio <code>D</code> (<code>include/controller.h</code>, linha <code>211</code>). Primeiro <code>Trace::tail()</code> (linhas <code>17–27</code>) tira a média dos 20 blocos finais da base (<code>low</code>, em 5% PWM) e do topo do degrau (<code>high</code>, em 15% PWM). Depois <code>trace.crossing()</code> (linhas <code>35–50</code>) acha por interpolação os tempos <code>a</code> (<span class="m-inline"><var>t</var><sub>28</sub></span>, passagem por 28,35%) e <code>b</code> (<span class="m-inline"><var>t</var><sub>63</sub></span>, passagem por 63,21%):</p>
+<pre><code>float span = high - low;
+float a = trace.crossing(low + 0.283469f * span, low, width); // t_28 (com mediana de 3 blocos no Modo 2)
+float b = trace.crossing(low + 0.632121f * span, low, width); // t_63
+tau = 1.5f * (b - a);          // constante de tempo (ou reserva por área stepArea() se houver ruído extremo)
+lag = fmaxf(0, b - tau);       // atraso de transporte L
+gain = span / step;            // ganho estático K = ΔRPM / ΔPWM</code></pre>
+    <div class="eq-bloco">
+      <span class="m-eq"><span class="m-lhs"><var>G</var>(<var>s</var>)<span class="m-op">=</span></span><span class="m-frac"><span class="m-sr">(</span><span class="m-num"><var>K</var><span class="m-dot">·</span><var>e</var><sup>−<var>L</var><var>s</var></sup></span><span class="m-sr">) / (</span><span class="m-den"><var>τ</var><var>s</var><span class="m-op">+</span>1</span><span class="m-sr">)</span></span></span>
+      <span class="m-eq"><span class="m-lhs"><var>K</var><span class="m-op">=</span></span><span class="m-frac"><span class="m-sr">(</span><span class="m-num"><var>y</var><sub>alto</sub><span class="m-op">−</span><var>y</var><sub>baixo</sub></span><span class="m-sr">) / (</span><span class="m-den">Δ<var>u</var></span><span class="m-sr">)</span></span></span>
+      <span class="m-eq"><span class="m-lhs"><var>τ</var><span class="m-op">=</span>1,5(<var>t</var><sub>63</sub><span class="m-op">−</span><var>t</var><sub>28</sub>)</span></span>
+      <span class="m-eq"><span class="m-lhs"><var>L</var><span class="m-op">=</span>máx(0, <var>t</var><sub>63</sub><span class="m-op">−</span><var>τ</var>)</span></span>
+    </div>
+    <p>Logo abaixo, nas linhas <code>140–155</code> do mesmo <code>Model::fit()</code>, o Uno já calcula <code>kp</code> e <code>ki</code> pela regra SIMC (incluindo a constante do filtro digital <code>filterTauS = 0.50f</code> pela regra da metade de Skogestad no Modo 2).</p>
   </div>
-  <ol>
-    <li><b>Decimação por média de blocos:</b> quando há mais de 5% de quedas a 0 RPM com PWM ativo, agrupa amostras adjacentes (<span class="m-inline"><var>T</var><sub>s</sub> = 0,20 s</span>). Isso reduz o ruído sem alterar o ganho estático DC medido pelo Uno.</li>
-    <li><b>Estimativa inicial ARX e reflexão de polos:</b> resolve mínimos quadrados por eliminação de Gauss com pivoteamento parcial. Se alguma raiz sair do círculo unitário (<span class="m-inline">|<var>p</var><sub>i</sub>| ≥ 1</span>), reflete o polo para dentro e recalcula o numerador.</li>
-    <li><b>Refinamento Steiglitz-McBride e Output-Error (Levenberg-Marquardt):</b> o ARX puro desloca os polos quando há muito ruído no encoder, porque multiplica o erro da equação por <span class="m-inline"><var>A</var>(<var>z</var><sup>−1</sup>)</span>. O estágio Output-Error minimiza diretamente o erro de simulação em malha aberta <span class="m-inline">∑(<var>y</var>[<var>k</var>] − <var>ŷ</var>[<var>k</var>])<sup>2</sup></span>, recuperando com fidelidade respostas de 1ª, 2ª (subamortecidas) e 3ª ordem.</li>
-    <li><b>Raízes exatas e escolha de ordem pelo BIC:</b> encontra os polos por fórmulas fechadas (linear, quadrática estável e Cardano com Newton no 3º grau), calcula <span class="m-inline"><var>ω</var><sub>n</sub></span> e <span class="m-inline"><var>ζ</var></span> via <span class="m-inline"><var>s</var> = ln(<var>p</var>)/<var>T</var><sub>s</sub></span> e recomenda a ordem de menor <span class="m-inline">BIC = <var>N</var> ln(MSE) + (<var>n</var><sub>a</sub>+<var>n</var><sub>b</sub>) ln(<var>N</var>)</span>.</li>
-  </ol>
+
+  <div class="passo-codigo">
+    <h3>Cálculo A2 · Discretização exata G(z) e C(z) no Uno <code>include/model.h · linhas 169–174 | src/main.cpp · linhas 156–166</code></h3>
+    <p>Ao imprimir o modelo aprovado, <code>printModel()</code> em <code>src/main.cpp</code> chama <code>m.toDiscreteZ(Ts, a1, b1, nk)</code> para discretizar <span class="m-inline"><var>G</var>(<var>s</var>)</span> com segurador de ordem zero (ZOH, <span class="m-inline"><var>T</var><sub>s</sub> = 0,02 s</span>) e calcula os coeficientes discretos <code>q0</code> e <code>q1</code> do controlador PI:</p>
+<pre><code>void toDiscreteZ(float Ts, float &amp;a1, float &amp;b1, uint16_t &amp;nk) const {
+  a1 = (tau &gt; 0 &amp;&amp; Ts &gt; 0) ? -expf(-Ts / tau) : 0.0f;
+  b1 = gain * (1.0f + a1);
+  const float d = (lag &gt; 0 &amp;&amp; Ts &gt; 0) ? (lag / Ts) : 0.0f;
+  nk = static_cast&lt;uint16_t&gt;(d + 0.5f) + 1;
+}
+// Em src/main.cpp (linhas 164–165):
+// q0 = m.kp + m.ki * Ts;   q1 = -m.kp;  -> emite "# modelo_z Ts=... a1=... b1=... nk=... q0=... q1=..."</code></pre>
+    <div class="eq-bloco">
+      <span class="m-eq"><span class="m-lhs"><var>G</var>(<var>z</var>)<span class="m-op">=</span></span><span class="m-frac"><span class="m-sr">(</span><span class="m-num"><var>b</var><sub>1</sub><span class="m-dot">·</span><var>z</var><sup>−<var>n</var><sub>k</sub></sup></span><span class="m-sr">) / (</span><span class="m-den">1<span class="m-op">+</span><var>a</var><sub>1</sub><span class="m-dot">·</span><var>z</var><sup>−1</sup></span><span class="m-sr">)</span></span></span>
+      <span class="m-eq"><span class="m-lhs"><var>C</var>(<var>z</var>)<span class="m-op">=</span></span><span class="m-frac"><span class="m-sr">(</span><span class="m-num"><var>q</var><sub>0</sub><span class="m-op">+</span><var>q</var><sub>1</sub><span class="m-dot">·</span><var>z</var><sup>−1</sup></span><span class="m-sr">) / (</span><span class="m-den">1<span class="m-op">−</span><var>z</var><sup>−1</sup></span><span class="m-sr">)</span></span></span>
+    </div>
+  </div>
+
+  <div class="passo-codigo">
+    <h3>Cálculo B · G(z) de 1ª, 2ª e 3ª ordem (1 a 3 polos) no navegador <code>web/identificacao_z.js · identificar() · linhas 1215–1480</code></h3>
+    <p>Quando você clica em <b>Identificar G(z) da sessão</b> ou carrega uma planilha CSV, <code>painel_z.js</code> (linha <code>101</code>) chama <code>IdentificacaoZ.compararOrdens(u, y, opts)</code>, que roda <code>identificar()</code> para <code>na = 1, 2, 3</code> polos:</p>
+    <ol>
+      <li><b>Ponto de operação e decimação</b> (<code>estimarPontoOperacao</code>, linha <code>1040</code>; <code>decimarBlocos</code>, linha <code>1012</code>): subtrai o regime inicial <span class="m-inline">(<var>u</var><sub>0</sub>, <var>y</var><sub>0</sub>)</span> e, se houver mais de 5% de quedas a 0 RPM, tira médias em blocos de 0,20 s preservando o ganho DC.</li>
+      <li><b>Chute inicial ARX por mínimos quadrados</b> (<code>estimarARX</code>, linhas <code>511–547</code>): monta a matriz <span class="m-inline">Φ<sup>T</sup>Φ</span> com regressores <span class="m-inline">−Δ<var>y</var>[<var>k</var>−<var>i</var>]</span> e <span class="m-inline">Δ<var>u</var>[<var>k</var>−<var>n</var><sub>k</sub>−<var>j</var>]</span> e resolve o sistema linear em <code>resolverLinear()</code> (eliminação de Gauss com pivoteamento parcial, linhas <code>93–134</code>). Se algum polo sair de <span class="m-inline">|<var>z</var>| &lt; 1</span>, <code>estabilizarA()</code> reflete a raiz para dentro do círculo unitário.</li>
+      <li><b>Refinamento Output-Error sem viés de ruído</b> (<code>refinarOE</code>, linhas <code>550–699</code>): filtra os sinais por <span class="m-inline">1/<var>A</var>(<var>z</var><sup>−1</sup>)</span> (Steiglitz-McBride) e depois otimiza os coeficientes <code>a[]</code> e <code>b[]</code> por <b>Levenberg-Marquardt</b> minimizando o erro entre a curva real e <code>simularModelo(a, b, nk, du)</code> (linhas <code>355–419</code>).</li>
+      <li><b>Raízes, amortecimento e BIC</b> (<code>raizesPolinomio</code>, linhas <code>185–257</code>; métricas nas linhas <code>1389–1406</code>): extrai os polos por fórmula exata (1º grau, Bhaskara estável no 2º grau e Cardano + Newton no 3º grau), calcula <span class="m-inline"><var>ζ</var></span> e <span class="m-inline"><var>ω</var><sub>n</sub></span>, escolhe a melhor ordem pelo menor <code>BIC</code> e entrega os vetores <code>a</code> e <code>b</code> para <code>web/equacoes.js</code> desenhar as frações na tela:</li>
+    </ol>
+    <div class="eq-bloco">
+      <span class="m-eq"><span class="m-lhs"><var>G</var>(<var>z</var>)<span class="m-op">=</span></span><span class="m-frac"><span class="m-sr">(</span><span class="m-num"><var>b</var><sub>1</sub><var>z</var><sup>−1</sup><span class="m-op">+</span>⋯<span class="m-op">+</span><var>b</var><sub><var>n</var><sub>b</sub></sub><var>z</var><sup>−<var>n</var><sub>b</sub></sup></span><span class="m-sr">) / (</span><span class="m-den">1<span class="m-op">+</span><var>a</var><sub>1</sub><var>z</var><sup>−1</sup><span class="m-op">+</span>⋯<span class="m-op">+</span><var>a</var><sub><var>n</var><sub>a</sub></sub><var>z</var><sup>−<var>n</var><sub>a</sub></sup></span><span class="m-sr">)</span></span><span class="m-atraso"><span class="m-op">·</span><var>z</var><sup>−(<var>n</var><sub>k</sub>−1)</sup></span></span>
+    </div>
+  </div>
 </section>
 
 <section>
-  <h2>5. Controlador PI digital, filtro anti-ruído e ausência de termo derivativo</h2>
-  <p>Em <code>PiController::update()</code>, o Uno soma <span class="m-inline"><var>I</var>[<var>k</var>] = <var>I</var>[<var>k</var>−1] + <var>K</var><sub>i</sub><var>T</var><sub>s</sub><var>e</var>[<var>k</var>]</span> (com anti-windup em <code>[5%, 15%]</code>) e aplica <span class="m-inline"><var>u</var>[<var>k</var>] = <var>K</var><sub>p</sub><var>e</var>[<var>k</var>] + <var>I</var>[<var>k</var>]</span>. Subtraindo <span class="m-inline"><var>u</var>[<var>k</var>] − <var>u</var>[<var>k</var>−1]</span>, obtém-se exatamente o controlador discreto por Euler regressivo <span class="m-inline"><var>C</var>(<var>z</var>)</span>, precedido no Modo 2 pelo filtro passa-baixas <span class="m-inline"><var>F</var>(<var>z</var>)</span>:</p>
+  <h2>5. Onde o controle PI e o filtro anti-ruído rodam a cada 20 ms</h2>
+  <p>Durante a regulação (<code>mode == Mode::control</code> em <code>include/controller.h</code>, linhas <code>107–125</code>), cada amostra de 20 ms passa pelo filtro digital IIR <span class="m-inline"><var>F</var>(<var>z</var>)</span> (no Modo 2), entra em <code>PiController::update()</code> (<code>include/model.h</code>, linhas <code>196–200</code>), passa pelo limitador de rampa e vai ao registrador <code>OCR1A</code> do Timer1 (<code>writeDuty</code> em <code>src/main.cpp</code>, linha <code>57</code>):</p>
+<pre><code>// include/controller.h (linhas 109–124):
+const float alpha = 1.0f - expf(-dt / cfg::filterTauS); // tau_f = 0,50 s no Modo 2
+filteredRpm += alpha * (rpm - filteredRpm);             // filtro digital F(z)
+const float nextDuty = pi.update(target - filteredRpm, dt, model, lim.base, lim.base + lim.step);
+const float maxStep = cfg::pwmSlewPctPerS * dt;         // rampa máxima 15 %/s (0,30% por amostra)
+duty = clip(nextDuty, duty - maxStep, duty + maxStep);</code></pre>
   <div class="eq-bloco">
+    <span class="m-eq"><span class="m-lhs"><var>F</var>(<var>z</var>)<span class="m-op">=</span></span><span class="m-frac"><span class="m-sr">(</span><span class="m-num"><var>α</var></span><span class="m-sr">) / (</span><span class="m-den">1<span class="m-op">−</span>(1<span class="m-op">−</span><var>α</var>)<var>z</var><sup>−1</sup></span><span class="m-sr">)</span></span></span>
     <span class="m-eq"><span class="m-lhs"><var>C</var>(<var>z</var>)<span class="m-op">=</span></span><span class="m-frac"><span class="m-sr">(</span><span class="m-num"><var>q</var><sub>0</sub><span class="m-op">+</span><var>q</var><sub>1</sub><span class="m-dot">·</span><var>z</var><sup>−1</sup></span><span class="m-sr">) / (</span><span class="m-den">1<span class="m-op">−</span><var>z</var><sup>−1</sup></span><span class="m-sr">)</span></span></span>
     <span class="m-eq"><span class="m-lhs"><var>q</var><sub>0</sub><span class="m-op">=</span><var>K</var><sub>p</sub><span class="m-op">+</span><var>K</var><sub>i</sub><var>T</var><sub>s</sub></span></span>
     <span class="m-eq"><span class="m-lhs"><var>q</var><sub>1</sub><span class="m-op">=</span>−<var>K</var><sub>p</sub></span></span>
-    <span class="m-eq"><span class="m-lhs"><var>F</var>(<var>z</var>)<span class="m-op">=</span></span><span class="m-frac"><span class="m-sr">(</span><span class="m-num"><var>α</var></span><span class="m-sr">) / (</span><span class="m-den">1<span class="m-op">−</span>(1<span class="m-op">−</span><var>α</var>)<var>z</var><sup>−1</sup></span><span class="m-sr">)</span></span></span>
   </div>
-  <p><b>Por que PI em vez de PID?</b> A 1.000 PPR e janelas de 20 ms, um pulso vale 3 RPM. Variações de 1 pulso ou falhas de dente produzem degraus equivalentes a 150 RPM/s ou mais; uma parcela derivativa multiplicaria esses saltos por 50 Hz e jogaria o PWM nos extremos a cada ciclo. Como o conjunto inversor + motor responde essencialmente como 1ª ordem, o PI zera o erro estacionário sem amplificar o ruído do encoder.</p>
   <table>
-    <thead><tr><th>Comportamento</th><th>Modo 1 (engrenagem nova)</th><th>Modo 2 (bypass · engrenagem danificada)</th></tr></thead>
+    <thead><tr><th>Comportamento</th><th>Modo 1 (engrenagem nova · <code>config.h:41</code>)</th><th>Modo 2 (bypass · <code>config.h:70</code>)</th></tr></thead>
     <tbody>
-      <tr><td>Pulsos reversos do encoder</td><td>Interrompem a sessão (<code>Result::reverse</code>)</td><td>Contados em diagnóstico e ignorados na malha</td></tr>
-      <tr><td>Duração do ensaio D</td><td>7 patamares (valida subida, retorno e meio degrau)</td><td>3 patamares (~60 s) com mediana de 3 blocos</td></tr>
+      <tr><td>Pulsos reversos do encoder</td><td>Interrompem a sessão (<code>Result::reverse</code>)</td><td>Contados em <code>rev_ign</code> e ignorados na malha</td></tr>
+      <tr><td>Ensaio D de identificação</td><td>7 patamares (7.000 a 28.000 amostras, critérios rígidos)</td><td>3 patamares (~60 s) com mediana de 3 blocos e reserva por área</td></tr>
       <tr><td>Conferência de base</td><td>10 s (média, deriva e ruído ≤ 10%)</td><td>6 s (tolerância de 50% da faixa medida)</td></tr>
-      <tr><td>Realimentação do PI</td><td>RPM bruta (<span class="m-inline"><var>τ</var><sub>f</sub> = 0</span>)</td><td>Filtro IIR <span class="m-inline"><var>F</var>(<var>z</var>)</span> com <span class="m-inline"><var>τ</var><sub>f</sub> = 0,50 s</span></td></tr>
-      <tr><td>Sintonia e comando PWM</td><td>SIMC padrão (<span class="m-inline"><var>λ</var> = máx(<var>τ</var>, 3<var>L</var>)</span>), sem rampa extra</td><td>SIMC + regra da metade de Skogestad (<span class="m-inline"><var>λ</var> ≥ 1,2 s</span>) e rampa de 15 %/s</td></tr>
+      <tr><td>Realimentação e saída do PI</td><td>RPM bruta (<span class="m-inline"><var>τ</var><sub>f</sub> = 0</span>), SIMC direto</td><td>Filtro IIR (<span class="m-inline"><var>τ</var><sub>f</sub> = 0,50 s</span>), Skogestad e rampa de 15 %/s</td></tr>
     </tbody>
   </table>
 </section>
 
 <section>
-  <h2>6. Perguntas prováveis na apresentação</h2>
-  <ul>
-    <li><b>O controle para se desconectar o USB?</b> Não. O filtro IIR, o PI e as proteções rodam no Uno. O modelo aprovado fica na EEPROM com CRC-16 e volta sozinho quando a placa liga.</li>
-    <li><b>Por que a rampa de 15 %/s não chama <code>pi.track()</code>?</b> Porque as falhas da engrenagem são assimétricas (quedas para 0 RPM). Se o integrador acompanhasse o corte de rampa nesses instantes, acumularia erro negativo (~4 RPM abaixo do alvo). Limitando o anti-windup apenas aos extremos físicos <code>[5%, 15%]</code>, a média converge para a referência.</li>
-    <li><b>Se entrar com dados de 2ª ou 3ª ordem, ele identifica?</b> Sim. O módulo do Domínio Z testa 1, 2 e 3 polos ao mesmo tempo por Output-Error, calcula polos complexos (<span class="m-inline"><var>ζ</var>, <var>ω</var><sub>n</sub></span>) e marca a ordem vencedora pelo menor BIC.</li>
-  </ul>
+  <h2>6. Mapa rápido de todos os arquivos</h2>
+  <table>
+    <thead><tr><th>Arquivo</th><th>Onde roda</th><th>O que procurar nele</th></tr></thead>
+    <tbody>
+      <tr><td><code>include/config.h</code></td><td>Uno</td><td>Chave <code>MODO_OPERACAO</code> (linha 17), PWM <code>5%..15%</code>, <code>pulsesPerRev = 1000</code> e parâmetros dos Modos 1 e 2.</td></tr>
+      <tr><td><code>include/model.h</code></td><td>Uno</td><td><code>Trace</code> (linha 14), cálculo de <span class="m-inline"><var>G</var>(<var>s</var>)</span> em <code>Model::fit()</code> (linha 89), <span class="m-inline"><var>G</var>(<var>z</var>)</span> em <code>toDiscreteZ()</code> (linha 169) e <code>PiController</code> (linha 193).</td></tr>
+      <tr><td><code>include/controller.h</code></td><td>Uno</td><td>Coleta dos 100 blocos e malha PI em <code>Controller::sample()</code> (linha 96) e máquina de etapas do ensaio D em <code>diagnostic()</code> (linha 191).</td></tr>
+      <tr><td><code>src/main.cpp</code></td><td>Uno</td><td>Interrupção <code>edge()</code> (linha 48), Timer1 2 kHz <code>writeDuty()</code> (linha 57), EEPROM CRC-16 (linha 190), CSV <code>telemetry()</code> (linha 416) e <code>loop()</code> (linha 444).</td></tr>
+      <tr><td><code>web/serie.js</code> · <code>monitor.js</code></td><td>Navegador</td><td>Leitura Web Serial <code>ler()</code> (<code>serie.js:117</code>), parser CSV/eventos <code>parseLine()</code> (<code>monitor.js:115</code>) e média móvel de 1 s (<code>monitor.js:247</code>).</td></tr>
+      <tr><td><code>web/identificacao_z.js</code></td><td>Navegador</td><td>ARX (<code>estimarARX:511</code>), Output-Error LM (<code>refinarOE:550</code>), raízes de 1º–3º grau (<code>raizesPolinomio:185</code>) e seleção por BIC (<code>compararOrdens:1433</code>).</td></tr>
+      <tr><td><code>web/modelos.js</code> · <code>equacoes.js</code></td><td>Navegador</td><td>JSON/biblioteca e sintonias PI (<code>modelos.js:28</code>) + renderizador de frações matemáticas empilhadas (<code>equacoes.js</code>).</td></tr>
+    </tbody>
+  </table>
 </section>
 </main>
 </body>

@@ -47,7 +47,9 @@ Na montagem direta são **quatro fios do encoder e dois fios entre o Uno e a ent
 
 Os dois pinos **GND** da barra POWER são unidos na placa do Uno. As cores acima vêm do catálogo do encoder **E38S6G5-1000B-G24N**; confira cada fio na bancada, principalmente após emendas. Se houver acoplador óptico isolado, respeite a separação entre terra de campo e GND lógico.
 
-**Pull-ups nos canais A e B:** o código configura `D2` e `D3` como `INPUT` e o encoder tem saídas NPN de coletor aberto. Se a bancada ainda não tiver pull-ups externos, ligue **um resistor entre `5V` do Uno e `D2`** e **outro entre `5V` do Uno e `D3`**. Com alimentação externa de `12 V` ou `24 V` no encoder, o sinal entregue aos pinos do Uno nunca pode passar de **`5 V`**.
+**Pull-ups nos canais A e B (`R1 = 10 kΩ` e `R2 = 10 kΩ`):** o código configura `D2` e `D3` como `INPUT` (`src/main.cpp`, linha `433`) e o encoder tem saídas NPN de coletor aberto alimentadas por fonte externa. Na montagem da bancada, o positivo da fonte externa vai **somente** ao `VCC` vermelho do encoder, o `0 V` preto une o retorno da fonte ao `GND` do Uno, e dois resistores de **`10 kΩ`** (`R1` e `R2`) puxam `D2` (A) e `D3` (B) para o pino **`5V (POWER)`** do próprio Uno, mantendo o sinal lógico estritamente entre **`0 V` e `5 V`**:
+
+![Ligação dos pull-ups R1 e R2 de 10 kΩ do encoder E38S6G5-1000B-G24N](web/img/ligacao-pullups-encoder.jpg)
 
 ### Os quatro fios de alimentação e saída do conversor
 
