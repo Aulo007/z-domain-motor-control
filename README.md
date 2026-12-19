@@ -1,5 +1,9 @@
 # Controlador digital PI e identificação no domínio Z para bancada motor-gerador
 
+> **English summary:** Bare-metal `C++11` digital speed controller (`ATmega328P`, `50 Hz`, `731 B` SRAM, `23.968 B` Flash) and zero-dependency Web Serial RCP panel for a motor-generator bench driven by a WEG VFD (`0–10 V`). Features `16-bit` `2 kHz` hardware PWM (`Timer1`), external `10 kΩ` pull-up conditioning for open-collector NPN `1000 PPR` encoder feedback, exact ZOH IIR filtering (`τ_f = 0.50 s`, `α = 0.039211`), Skogestad half-rule SIMC PI tuning with slew-rate decoupled from positional anti-windup, `CRC-16` EEPROM persistence, `-20 %/s` soft-stop ramping, and a `float64` browser identifier for **1–3 pole discrete `G(z)` models** (ARX + Steiglitz-McBride/IV + Output-Error Levenberg-Marquardt with BIC selection). Verified across `27,000` closed-loop samples (`0.00%` dropouts, `0.006–0.034 RPM` steady-state mean error, static linearity `R² = 0.9991` up to `243.3 RPM` at `70.39%` PWM, `0.02%` hysteresis). Full Portuguese technical documentation follows below.
+
+---
+
 Sistema embarcado de identificação experimental e controle digital de velocidade para um conjunto motor-gerador acionado por inversor de frequência WEG (`0–10 V`), executado em **Arduino Uno R3 (ATmega328P a 16 MHz)** com painel local via **Web Serial** (Chrome ou Edge).
 
 O controlador opera em grade determinística de `20 ms` (`50 Hz`), lê um encoder incremental de `1000 PPR` com saídas NPN em coletor aberto (`R1 = R2 = 10 kΩ` em `5 V`), comanda PWM de `16 bits` a `2 kHz` no `Timer1` (`D9`), salva o modelo identificado na **EEPROM com CRC-16** e oferece identificação direta no domínio Z para **1, 2 ou 3 polos** sobre logs de mais de **20.000 amostras**.
