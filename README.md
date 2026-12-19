@@ -214,3 +214,9 @@ No Windows sem GCC instalado, substitua `g++` por `python -m ziglang c++`.
 | Muitas quedas em `0 RPM` ou `rev_ign` alto | Saídas NPN em coletor aberto sem pull-up ou referência comum solta | Confira `R1 = R2 = 10 kΩ` ligados ao `5V (POWER)` do Uno e `0 V` da fonte unido ao `GND`. |
 | `falha base diferente do modelo; repita D` | Modelo na EEPROM foi gravado com outra condição de carga ou antes dos pull-ups | Execute um novo ensaio `D` na configuração atual da bancada. |
 | Navegador exibe interface antiga após atualização | Cache local | Abra o painel via `painel.bat` (envia `Cache-Control: no-store`) e recarregue com `Ctrl+Shift+R`. |
+
+---
+
+## Licença
+
+Este projeto é distribuído sob a licença MIT. Consulte o arquivo [LICENSE](LICENSE) para mais detalhes.
