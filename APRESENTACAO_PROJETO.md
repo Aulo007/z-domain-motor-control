@@ -145,6 +145,8 @@ Reúne todos os parâmetros compilados e confere limites com `static_assert` (ev
 | Timeout sem pulsos (`noMotionUs`) | `1,0 s` | `2,0 s` (tolera escorregão pontual de dente sem falso erro de sensor) |
 | Filtro digital na realimentação (`filterTauS`) | `0,0 s` (desligado) | `0,50 s` (filtro IIR passa-baixas antes do somador do PI) |
 | Rampa máxima do PWM (`pwmSlewPctPerS`) | `0,0 %/s` (sem limite de rampa) | `15,0 %/s` (`0,30` ponto percentual por ciclo de `20 ms`) |
+| `maxPct` / `maxRpm` | `15%` / `600 RPM` | `90%` / `1000 RPM` na regulação (ensaio `D` permanece em `5%–15%`) |
+| Parada suave (`stopSlewPctPerS`) | `20,0 %/s` (`1º S` rampa, `2º S` corte) | `20,0 %/s` (`1º S` rampa, `2º S` corte imediato) |
 | Constante mínima de malha fechada | `0,0 s` (SIMC clássico) | `1,2 s` com regra da metade de Skogestad |
 
 **Sobre a faixa de `5%` a `15%` de PWM:** essa janela entrega `0,5 V` a `1,5 V` na entrada analógica do inversor, suficiente para tirar o motor da inércia e abrir cerca de `30 RPM` de excursão sem forçar impactos fortes nos dentes gastos. Em uma transmissão nova, ampliar `stepPct` melhora a relação sinal-ruído; se `basePct` ou `stepPct` forem alterados no código, o Uno recusa automaticamente modelos antigos da EEPROM para exigir nova identificação na nova faixa.
@@ -233,9 +235,9 @@ Etapas do cálculo:
 
 ## 5. Resultados medidos na bancada e nos testes
 
-- **Testes C++ do firmware (`tests/controller_test.cpp`):** aprovados com `-Wall -Wextra -Werror` nos Modos `1` e `2`, cobrindo identificação, comando direto `T<rpm>`, degrau de carga, parada `S`, importação `M...` e bloqueio de modelo incompatível na conferência de base. Binário final do Uno: `22.942 bytes` de Flash (`71,1%`) e `730 bytes` de RAM (`35,6%`).
-- **Validação multi-ordem no domínio Z:** o critério BIC seleciona automaticamente **1 polo** no sinal de 1ª ordem (`FIT = 98,5%`), **2 polos** complexos conjugados no sinal subamortecido de 2ª ordem (`FIT = 98,9%`) e **3 polos** no sistema de 3ª ordem (`FIT = 99,2%`), além de processar planilhas CSV de `22.000` linhas em cerca de `240 ms`.
-- **Operação real com o motor (Modo 2):** ensaio `D` concluído em `~60 s` (`5% → 15% → 5%` de PWM, faixa de `~55 RPM` a `~85 RPM`, $K \approx 3{,}0\text{ RPM/\%}$). Em malha fechada com referência de **`73 RPM`**, a velocidade manteve média de **`72,8 ± 8,5 RPM`** (**erro médio de `+0,2 RPM`**) e duty estável em **`10,32%`**, sem oscilar entre os limites de `5%` e `15%`.
+- **Testes C++ do firmware (`tests/controller_test.cpp`):** aprovados com `-Wall -Wextra -Werror` nos Modos `1` e `2`, cobrindo identificação, comando direto `T<rpm>`, degrau de carga, parada suave `S` (2 estágios), importação `M...` e bloqueio de modelo incompatível na conferência de base. Binário final do Uno (`pio run -e uno`): `23.968 bytes` de Flash (`73,1%`) e `731 bytes` de SRAM (`35,7%`).
+- **Efeito dos pull-ups de `10 kΩ`:** as leituras espúrias em `0 RPM` caíram de `65,59%` para `0,00%`, `perdidas = 0` e `rev_ign` recuou de `2712` para `91` (`-96,6%`, e `40` no dia seguinte).
+- **Operação real com o motor (Modo 2):** Modelo A (`17/12/2026`, `K = 3,185 RPM/%`, `τ = 0,0681 s`, `L = 0,0142 s`) e Modelo B (`18/12/2026`, `K = 3,035 RPM/%`, `τ = 0,0792 s`, `L = 0,0165 s`). Em `18.000` amostras de regulação local, o erro médio ficou entre `0,006` e `0,034 RPM` (PWM pico-a-pico `1,03%–1,70%`, sem bang-bang). Na faixa estendida até `90%` PWM (`18/12/2026`), o sistema atingiu `243,3 ± 14,5 RPM` em `70,39%` PWM (`R² = 0,9991`, erro `< 1,0 RPM`, histerese `0,02%` PWM em `143 RPM`).
 
 ---
 
